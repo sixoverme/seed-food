@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Seed app screens</title>
+<style>
+  body { margin: 16px; background: #ddd; font: 14px system-ui; display: flex; flex-wrap: wrap; gap: 16px; }
+  figure { margin: 0; }
+  iframe { width: 390px; height: 760px; border: 0; background: #fff; display: block; }
+  figcaption { padding: 4px 0; font-weight: 700; }
+</style>
+<script>
+  for (const s of ["login", "join", "relink", "used", "home", "iphone", "people", "invite", "link", "person"])
+    document.write(`<figure><figcaption>${s}</figcaption><iframe src="/?shot=${s}"></iframe></figure>`);
+</script>
