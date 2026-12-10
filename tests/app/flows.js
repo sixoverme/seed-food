@@ -416,14 +416,173 @@
     ok(!kept() && /add the food on this page/.test(view()), "Throw it out clears the intake");
     wide = phoneWide;
 
+    // ── fridges ──
+
+    const cards = () => [...document.querySelectorAll("#view a.card")].map(a => a.textContent.replace(/\s+/g, " "));
+    const qty = i => $(`[data-i="${i}"]`);
+    const addPhoto = async () => {
+      const cv = document.createElement("canvas");
+      cv.width = 40; cv.height = 30;
+      cv.getContext("2d").fillRect(0, 0, 40, 30);
+      const png = Uint8Array.from(atob(cv.toDataURL("image/png").split(",")[1]), c => c.charCodeAt(0));
+      const dt = new DataTransfer();
+      dt.items.add(new File([png], "inside.png", { type: "image/png" }));
+      $("#photoIn").files = dt.files;
+      $("#photoIn").dispatchEvent(new Event("change"));
+      await until(() => $("#closeDrop") && !$("#closeDrop").disabled, 8000);
+    };
+
+    location.hash = "#fridges";
+    await until(() => /Compost bin/.test(view()) && /Map:/.test(view()));
+    ok(/Eastlake Fridge/.test(cards()[0]) && /Riverside Fridge/.test(cards()[1]), "boxes list the emptiest fridge first");
+    ok(/Out for delivery/.test(cards()[1]) && /Ready/.test(cards().find(c => /Northside/.test(c))), "each box shows where it stands");
+    ok(/15\.5 lb cabbage/.test(cards()[0]) && /Map: Empty · 2h ago/.test(cards()[0]), "a box shows what's in it and the fridge's map status");
+    ok(/3 packs bagels/.test($(".card.bin").textContent) && /Last pickup .* 22 lb · Green Loop Compost/.test($(".card.bin").textContent), "the compost bin shows what's waiting and the last pickup");
+
+    await click("#pickedUp");
+    ok(/Compost picked up/.test(sheet()) && $("#cWho").value === "Green Loop Compost" && $("#cLb").value === "34.8", "Picked up starts with the estimate and last time's partner");
+    $("#cLb").value = "31";
+    await click("#cGo");
+    await until(() => /Nothing waiting/.test(view()));
+    const cp = last(c => c.rpc === "compost_pickup")?.args;
+    ok(cp?.p_lb === 31 && cp.p_who === "Green Loop Compost", "closing out sends the weighed pounds and who took it");
+    ok(/Last pickup .* 31 lb · Green Loop Compost/.test(view()) && $("#pickedUp").disabled, "the bin empties and shows the new pickup");
+
+    location.hash = `#fridge-${FAKE.M.north}`;
+    await until(() => $("#unready"));
+    ok(/Ready/.test(view()) && !$("#markReady"), "a ready box offers Back to packing");
+    await click("#unready");
+    await until(() => $("#markReady"));
+    ok(last(c => c.rpc === "set_box")?.args.p_state === "packing", "Back to packing sets it packing");
+    ok(qty(0).value === "6" && qty(1).value === "4", "box amounts show in boxes you can type in");
+    await typeIn('[data-i="0"]', "5");
+    await click("#saveBox");
+    await until(() => /Box saved/.test(toastText()));
+    const sv = last(c => c.rpc === "save_count")?.args;
+    ok(sv?.p_place === "box" && sv.p_id === FAKE.M.north && sv.p_counts.length === 1 && sv.p_counts[0].item === "Cabbage" && sv.p_counts[0].amt === 5,
+      "Save box sends only what changed");
+    await until(() => qty(0)?.value === "5");
+    await click("#saveBox");
+    ok(/Nothing changed/.test(toastText()), "saving with nothing changed says so");
+
+    await click('[data-move="1"]');
+    ok(/Move sourdough loaves/.test(sheet()) && /4 loaves in this box/.test(sheet()), "Move opens on that item");
+    await click('#destSeg [data-v="box"]');
+    await until(() => $("#frSel"));
+    ok(![...$("#frSel").options].some(o => /Northside|Riverside/.test(o.textContent)), "another fridge leaves out this one and boxes out for delivery");
+    await typeIn("#partIn", "5");
+    ok($("#moveBtn").disabled, "a move can't take more than the box has");
+    await typeIn("#partIn", "2");
+    await click("#moveBtn");
+    await until(() => !sheet());
+    const mv = last(c => c.rpc === "move_food")?.args;
+    ok(mv?.p_from === "box" && mv.p_from_id === FAKE.M.north && mv.p_item === "Sourdough loaves" && mv.p_to === "box" && mv.p_to_id === FAKE.M.east && mv.p_amt === 2,
+      "Move it sends that much to the other fridge's box");
+    await until(() => qty(1)?.value === "2");
+    ok(qty(1)?.value === "2", "and the box shows what's left");
+
+    await click("#addFrom");
+    ok(/Add from the store/.test(sheet()) && /Bread rack/.test(sheet()), "Add from the store lists the shelves with food on them");
+    await click([...document.querySelectorAll(`[data-pk^="${FAKE.S.bread}|"]`)].find(x => /Bagels/.test(x.textContent)));
+    ok(/12 packs there/.test(sheet()), "picking an item shows how much is on the shelf");
+    await click("#allBtn");
+    await click("#pkPut");
+    await until(() => /Add from the store/.test(sheet()));
+    const af = last(c => c.rpc === "move_food")?.args;
+    ok(af?.p_from === "spot" && af.p_from_id === FAKE.S.bread && af.p_to === "box" && af.p_to_id === FAKE.M.north && af.p_amt === 12,
+      "Put in box moves it off the shelf into this box");
+    await click("#pkDone");
+    await until(() => /Bagels/.test(view()));
+    await click("#markReady");
+    await until(() => $("#unready"));
+    ok(last(c => c.rpc === "set_box")?.args.p_state === "ready" && /Box ready for pickup/.test(toastText()), "Mark ready gets the box ready");
+
+    location.hash = "#fridges";
+    await until(() => /Compost bin/.test(view()));
+    await click("#packBox");
+    await until(() => /Who's it for/.test(sheet()));
+    ok([...document.querySelectorAll("[data-packfor]")].map(x => x.dataset.packfor).join() === FAKE.M.old, "Pack a box lists only fridges without a box going");
+    await click(`[data-packfor="${FAKE.M.old}"]`);
+    await until(() => /Old Town Fridge/.test(view()));
+    ok(/Nothing packed yet/.test(view()) && $("#markReady").disabled, "a new box starts empty and can't be marked ready");
+
+    location.hash = `#fridge-${FAKE.M.river}`;
+    await until(() => /Out with a driver/.test(view()));
+    ok(!$("[data-i]") && !$("#addFrom"), "a box out for delivery can't change");
+
+    // ── drop-off ──
+
+    location.hash = "#dropoff";
+    await until(() => /Boxes going out/.test(view()));
+    ok(/Riverside Fridge/.test(view()) && /Northside Fridge/.test(view()) && !/Eastlake/.test(view()), "Drop-off lists boxes ready or out, not ones still packing");
+    await click("#takeBoxes");
+    ok(/Take boxes/.test(sheet()) && $(`[data-take="${FAKE.M.north}"]`), "Take boxes lists the ready ones");
+    await click(`[data-take="${FAKE.M.north}"]`);
+    await until(() => /Taken/.test(sheet()));
+    ok(last(c => c.rpc === "set_box")?.args.p_state === "out" && $(`[data-back="${FAKE.M.north}"]`), "Take it marks the box out, and staff can put it back");
+    await click("#takeDone");
+    await until(() => !$("#startDrop").disabled);
+    await click("#startDrop");
+    ok(/Where are you/.test(view()) && document.querySelectorAll("[data-at]").length === 2, "with two boxes out, they pick the stop");
+    await click(`[data-at="${FAKE.M.north}"]`);
+    ok(/What went in/.test(view()) && $("#closeDrop").disabled && /photo is required/.test(view()), "the stop lists the box and waits for a photo");
+    ok([...document.querySelectorAll("[data-check]")].every(x => x.checked), "maintenance checks start checked");
+    [...document.querySelectorAll("[data-skip]")].find(x => /sourdough/.test(x.dataset.skip)).click();
+    await tick();
+    ok(/stays in the box/.test(view()) && /≈27\.5 lb/.test(view()), "unchecked food stays in the box and leaves the total");
+    $('[data-check="door"]').click();
+    await typeIn("#dNote", "Door seal is torn");
+    await click('#stSeg [data-v="low"]');
+    await addPhoto();
+    ok($(".photo.has"), "a photo shows and lets the drop close");
+
+    FAKE.offline = true;
+    await click("#closeDrop");
+    ok(/Can't reach Seed/.test(toastText()) && /What went in/.test(view()) && !$("#closeDrop").disabled, "no signal keeps them on the stop to try again");
+    FAKE.offline = false;
+    await click("#closeDrop");
+    await until(() => /Drop closed/.test(view()));
+    const photoUp = last(c => c.upload);
+    ok(photoUp?.bucket === "drops" && photoUp.upload.startsWith(FAKE.M.north + "/") && photoUp.type === "image/jpeg", "the photo goes to Seed's drops folder as a smaller jpeg");
+    const cd = last(c => c.rpc === "close_drop")?.args;
+    ok(cd?.p_fridge === FAKE.M.north && cd.p_status === "low" && cd.p_photo === photoUp.upload, "closing sends the stop, how full it is, and the photo");
+    ok(cd.p_skip.length === 1 && cd.p_skip[0].item === "Sourdough loaves" && cd.p_checks.door === false && cd.p_checks.wiped === true && cd.p_note === "Door seal is torn",
+      "and what didn't go in, the checks, and the note");
+    ok(/Not sent to the fridge map/.test(view()) && /Seed Theater drop · 28 lb: bread & baked goods, produce/.test(view()),
+      "the done screen says nothing went to the map, and shows what would have");
+    ok(FAKE.calls.filter(c => c.map).every(c => c.method === "GET" && /\/rest\/v1\/(fridges|latest_reports)\?/.test(c.map)), "the app only ever reads the map");
+    const dropped = FAKE.events.filter(e => e.drop_id === FAKE.drops[0].id).map(e => e.item).sort();
+    ok(FAKE.boxes.find(b => b.fridge_id === FAKE.M.north).state === "packing" && dropped.join() === "Bagels,Cabbage",
+      "the box goes back to packing, keeping the unchecked food");
+    await click("#nextStop");
+    ok(/What went in/.test(view()) && /Riverside Fridge/.test(view()), "Next stop goes straight to the one box still out");
+    await click("#cancelDrop");
+    ok(/Boxes going out/.test(view()), "Back returns to the list");
+
     // ── drivers ──
 
     await out();
     await signInAs("andre@example.com", "drivepass");
-    ok($("#tabs").hidden && /a driver/.test(view()) && !/New intake/.test(view()), "a driver gets no tabs and no intake");
+    await until(() => /Boxes going out/.test(view()));
+    ok($("#tabs").hidden && /Partner org/.test(view()) && /Riverside Fridge/.test(view()), "a driver signs in straight to Drop-off, with no tabs");
     location.hash = "#intake";
     await tick(150);
-    ok(/Hi, Andre/.test(view()), "a driver sent to #intake stays home");
+    ok(/Boxes going out/.test(view()) && !/Who's it from/.test(view()), "a driver sent to #intake stays on Drop-off");
+    FAKE.boxes.find(b => b.fridge_id === FAKE.M.glass).state = "ready";
+    location.hash = "#dropoff";
+    await until(() => $("#takeBoxes"));
+    await click("#takeBoxes");
+    await click(`[data-take="${FAKE.M.glass}"]`);
+    await until(() => /Taken/.test(sheet()));
+    ok(!$("[data-back]"), "a driver can take a box but not put one back");
+    await click("#takeDone");
+    await until(() => !$("#startDrop").disabled);
+    await click("#startDrop");
+    await click(`[data-at="${FAKE.M.glass}"]`);
+    await addPhoto();
+    await click("#closeDrop");
+    await until(() => /Drop closed/.test(view()));
+    ok(FAKE.drops[0].by === FAKE.DRIVER && FAKE.drops[0].org === "Partner org" && FAKE.drops[0].status === "stocked", "a driver's drop is recorded under them and their org");
 
     FAKE.signedOutElsewhere();
     await until(() => /Sign in/.test(view()));

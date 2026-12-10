@@ -93,11 +93,20 @@
       { id: S.hyg, name: "Hygiene shelf", kinds: ["nonfood"], removed_at: null },
     ],
     boxes: [
-      { fridge_id: M.river, name: "Riverside Fridge", addr: "100 River St", state: "out" },
+      { fridge_id: M.river, name: "Riverside Fridge", addr: "100 River St", state: "out", changed_at: hoursAgo(1) },
+      { fridge_id: M.north, name: "Northside Fridge", addr: "1 North Ave", state: "ready", changed_at: hoursAgo(20) },
+      { fridge_id: M.glass, name: "Glass St Pantry Box", addr: "3 Glass St", state: "packing", changed_at: hoursAgo(30) },
     ],
-    events: [
-      { id: 1, line_id: 8, amt: 15, to_kind: "spot", to_id: S.f2 },
+
+    // The ledger, filled in below from the lines: what's on the shelves, in
+    // the boxes, and in the compost bin.
+
+    events: [],
+    pickups: [
+      { id: uid("c0000001", 1), on_date: daysAgo(7), at: hoursAgo(168), lb: 22, who: "Green Loop Compost", by: ADMIN },
     ],
+    drops: [],
+    uploads: [],
 
     // The fridge map's public tables.
 
@@ -124,14 +133,70 @@
     },
   };
   F.infos[F.NEW] = { kind: "new", role: "volunteer", name: null, email: null };
+
+  const PLACES = ["spot", "box", "compost"];
+  const nextId = rows => Math.max(0, ...rows.map(r => r.id)) + 1;
+  const round3 = n => Math.round(n * 1000) / 1000;
+
+  function ev(e) {
+    const row = {
+      id: nextId(F.events), on_date: today, at: new Date().toISOString(), by: F.session?.user.id ?? ADMIN,
+      other_kind: null, from_id: null, to_id: null, how: null, line_id: null, drop_id: null, pickup_id: null, ...e,
+    };
+    F.events.push(row);
+    return row.id;
+  }
+
+  function fromLine(lineId, amt, to_kind, to_id = null) {
+    const l = F.lines.find(x => x.id === lineId);
+    return ev({ item: l.item, kind: l.kind, other_kind: l.other_kind, unit: l.unit, lb_per: l.lb_per, amt,
+      from_kind: "line", from_id: String(lineId), to_kind, to_id: to_kind === "compost" ? null : to_id, line_id: lineId });
+  }
+
+  fromLine(8, 15, "spot", S.f2);
+  fromLine(6, 14, "spot", S.f2);
+  fromLine(6, 6, "box", M.north);
+  fromLine(3, 10, "spot", S.f1);
+  fromLine(3, 6, "box", M.river);
+  fromLine(7, 9, "spot", S.f1);
+  fromLine(4, 12, "spot", S.bread);
+  fromLine(4, 8, "box", M.river);
+  fromLine(4, 3, "compost");
+  fromLine(5, 6, "spot", S.bread);
+  fromLine(5, 4, "box", M.north);
+  fromLine(2, 2, "box", M.glass);
+  fromLine(2, 1, "compost");
+  fromLine(10, 4, "spot", S.dry);
+
+  // What's in each spot, box, and the bin: what went in minus what came out.
+
+  function stock() {
+    const m = new Map();
+    const add = (place, id, e, sign) => {
+      const key = e.item.trim().toLowerCase();
+      const k = `${place}|${id ?? ""}|${key}|${e.unit}`;
+      const r = m.get(k) ?? { place, place_id: id ?? null, key, unit: e.unit, amt: 0, lb: 0 };
+      r.amt += sign * e.amt;
+      r.lb += sign * e.amt * e.lb_per;
+      Object.assign(r, { item: e.item, kind: e.kind, other_kind: e.other_kind });
+      m.set(k, r);
+    };
+    for (const e of F.events) {
+      if (PLACES.includes(e.to_kind)) add(e.to_kind, e.to_id, e, 1);
+      if (PLACES.includes(e.from_kind)) add(e.from_kind, e.from_id, e, -1);
+    }
+    return [...m.values()].map(r => ({ ...r, amt: round3(r.amt), lb: round3(r.lb) })).filter(r => r.amt > 0);
+  }
+
+  const held = (place, id, item, unit) =>
+    stock().find(r => r.place === place && r.place_id === (id ?? null) && r.key === item.trim().toLowerCase() && r.unit === unit);
   F.infos[F.RELINK] = { kind: "relink", role: "volunteer", name: "Ann Bell", email: "ann@example.com" };
 
   const fail = message => ({ data: null, error: { message } });
   const me = () => F.people.find(p => p.id === F.session?.user.id);
   const staff = () => !!me()?.active && me().role !== "driver";
-  const FOOD = new Set(["donors", "intakes", "lines", "products", "spots", "boxes", "events", "to_sort"]);
-  const round3 = n => Math.round(n * 1000) / 1000;
-  const nextId = rows => Math.max(0, ...rows.map(r => r.id)) + 1;
+  const member = () => !!me()?.active;
+  const FOOD = new Set(["donors", "intakes", "lines", "products", "spots", "boxes", "events", "to_sort", "stock", "pickups"]);
   const sorted = id => F.events.filter(e => e.line_id === id).reduce((a, e) => a + e.amt, 0);
 
   function toSort() {
@@ -188,7 +253,9 @@
       }
       const who = me();
       const allowed = who?.active && (!FOOD.has(table) || staff());
-      let rows = allowed ? (table === "to_sort" ? toSort() : F[table]).filter(r => ops.filters.every(f => f(r))) : [];
+      const src = table === "to_sort" ? toSort() : table === "stock" ? stock()
+        : table === "drops" && who?.role === "driver" ? F.drops.filter(d => d.by === who.id) : F[table];
+      let rows = allowed ? src.filter(r => ops.filters.every(f => f(r))) : [];
       if (ops.order) {
         const [c, up] = ops.order;
         rows = [...rows].sort((a, z) => (a[c] > z[c] ? 1 : -1) * (up ? 1 : -1));
@@ -239,18 +306,136 @@
         F.boxes.push({ fridge_id: p_to_id, name: p_name.trim(), addr: p_addr?.trim() || null, state: "packing" });
       }
     }
-    const id = nextId(F.events);
-    F.events.push({ id, line_id: l.id, amt: p_amt, to_kind: p_to, to_id: p_to === "compost" ? null : p_to_id });
-    return { data: id, error: null };
+    return { data: fromLine(l.id, p_amt, p_to, p_to_id), error: null };
   }
 
   function undoPart({ p_event }) {
     if (!staff()) return fail("Only Seed's crew can sort food.");
     const e = F.events.find(x => x.id === p_event && x.line_id);
     if (!e) return fail("That part is gone.");
-    if (e.to_kind === "box" && F.boxes.find(x => x.fridge_id === e.to_id)?.state === "out") return fail("That box is out for delivery.");
+    if (e.to_kind === "box" && boxShut(e.to_id)) return fail("That box is out for delivery.");
+    if ((held(e.to_kind, e.to_id, e.item, e.unit)?.amt ?? 0) < e.amt) return fail("Some of it already moved on. Fix the count where it is now.");
     F.events = F.events.filter(x => x !== e);
+    if (e.to_kind === "box") settleBox(e.to_id);
     return { data: null, error: null };
+  }
+
+  const boxShut = id => F.boxes.find(x => x.fridge_id === id)?.state === "out";
+
+  // A box with nothing left goes back to packing.
+
+  function settleBox(id) {
+    const b = F.boxes.find(x => x.fridge_id === id);
+    if (b && b.state !== "packing" && !stock().some(r => r.place === "box" && r.place_id === id)) Object.assign(b, { state: "packing", changed_at: new Date().toISOString() });
+  }
+
+  // A place food can go to. A fridge's box starts the first time food goes to it.
+
+  function openPlace(kind, id, name, addr) {
+    if (kind === "compost") return { id: null };
+    if (kind === "spot") return F.spots.some(s => s.id === id && !s.removed_at) ? { id } : { error: "That spot is gone. Pick another." };
+    if (kind !== "box") return { error: "Food can go to a spot, a fridge box, or compost." };
+    const b = F.boxes.find(x => x.fridge_id === id);
+    if (b?.state === "out") return { error: "That box is out for delivery." };
+    if (!b) {
+      if (!name?.trim()) return { error: "Which fridge is this box for?" };
+      F.boxes.push({ fridge_id: id, name: name.trim(), addr: addr?.trim() || null, state: "packing", changed_at: new Date().toISOString() });
+    }
+    return { id };
+  }
+
+  function moveFood({ p_from, p_from_id, p_item, p_unit, p_to, p_to_id, p_amt, p_name, p_addr }) {
+    if (!staff()) return fail("Only Seed's crew can move food.");
+    if (!["spot", "box"].includes(p_from)) return fail("Food moves out of a spot or a box.");
+    if (p_from === "box" && boxShut(p_from_id)) return fail("That box is out for delivery.");
+    if (p_from === p_to && p_from_id === p_to_id) return fail("Pick somewhere else.");
+    if (!(p_amt > 0)) return fail("Type how much.");
+    const h = held(p_from, p_from_id, p_item, p_unit);
+    if (!h) return fail("None of that is there.");
+    if (p_unit !== "lb" && p_amt > h.amt) return fail(`Only ${h.amt} there.`);
+    const to = openPlace(p_to, p_to_id, p_name, p_addr);
+    if (to.error) return fail(to.error);
+    const base = { item: h.item, kind: h.kind, other_kind: h.other_kind, unit: p_unit, lb_per: round3(h.lb / h.amt) };
+    if (p_amt > h.amt) ev({ ...base, amt: round3(p_amt - h.amt), from_kind: "adjust", to_kind: p_from, to_id: p_from_id });
+    ev({ ...base, amt: p_amt, from_kind: p_from, from_id: p_from_id, to_kind: p_to, to_id: to.id });
+    if (p_from === "box") settleBox(p_from_id);
+    return { data: null, error: null };
+  }
+
+  function saveCount({ p_place, p_id, p_counts }) {
+    if (!staff()) return fail("Only Seed's crew can count.");
+    if (!["spot", "box"].includes(p_place)) return fail("Count a spot or a box.");
+    if (p_place === "box" && boxShut(p_id)) return fail("That box is out for delivery.");
+    for (const c of p_counts) {
+      if (!(c.amt >= 0)) return fail("Counts can't be below zero.");
+      const h = held(p_place, p_id, c.item, c.unit);
+      if (!h) continue;
+      const d = round3(c.amt - h.amt);
+      const base = { item: h.item, kind: h.kind, other_kind: h.other_kind, unit: c.unit, lb_per: round3(h.lb / h.amt) };
+      if (d < 0) ev({ ...base, amt: -d, from_kind: p_place, from_id: p_id, to_kind: p_place === "spot" ? "clients" : "adjust", how: p_place === "spot" ? "count" : null });
+      if (d > 0) ev({ ...base, amt: d, from_kind: "adjust", to_kind: p_place, to_id: p_id });
+    }
+    if (p_place === "box") settleBox(p_id);
+    return { data: null, error: null };
+  }
+
+  function setBox({ p_fridge, p_state }) {
+    if (!member()) return fail("Sign in first.");
+    const b = F.boxes.find(x => x.fridge_id === p_fridge);
+    if (!b) return fail("That box is gone.");
+    if (b.state === p_state) return { data: null, error: null };
+    if (!staff() && !(b.state === "ready" && p_state === "out")) return fail("Drivers can only pick up ready boxes.");
+    const ok = [["packing", "ready"], ["ready", "packing"], ["ready", "out"], ["out", "ready"]].some(([a, z]) => a === b.state && z === p_state);
+    if (!ok) return fail("A box goes packing, then ready, then out.");
+    if (p_state === "ready" && !stock().some(r => r.place === "box" && r.place_id === p_fridge)) return fail("Pack something first.");
+    Object.assign(b, { state: p_state, changed_at: new Date().toISOString() });
+    return { data: null, error: null };
+  }
+
+  function boxesGoing() {
+    if (!member()) return fail("Sign in first.");
+    const all = stock();
+    return { data: F.boxes.filter(b => b.state === "ready" || b.state === "out").sort((a, z) => a.name.localeCompare(z.name)).map(b => ({
+      fridge_id: b.fridge_id, name: b.name, addr: b.addr, state: b.state,
+      lines: all.filter(r => r.place === "box" && r.place_id === b.fridge_id).sort((a, z) => a.item.localeCompare(z.item))
+        .map(({ item, kind, other_kind, unit, amt, lb }) => ({ item, kind, other_kind, unit, amt, lb })),
+    })), error: null };
+  }
+
+  function closeDrop({ p_fridge, p_status, p_photo, p_skip = [], p_checks = {}, p_note = null }) {
+    if (!member()) return fail("Sign in first.");
+    const b = F.boxes.find(x => x.fridge_id === p_fridge);
+    if (!b || b.state !== "out") return fail("You're not carrying a box for this one.");
+    if (!["stocked", "low", "empty"].includes(p_status)) return fail("Say how full it is now.");
+    if (!String(p_photo ?? "").startsWith(p_fridge + "/")) return fail("A photo is required to close.");
+    const id = crypto.randomUUID();
+    const skip = new Set((p_skip ?? []).map(k => `${k.item.trim().toLowerCase()}|${k.unit}`));
+    let lb = 0;
+    for (const r of stock().filter(r => r.place === "box" && r.place_id === p_fridge && !skip.has(`${r.key}|${r.unit}`))) {
+      ev({ item: r.item, kind: r.kind, other_kind: r.other_kind, unit: r.unit, lb_per: round3(r.lb / r.amt), amt: r.amt,
+        from_kind: "box", from_id: p_fridge, to_kind: "fridge", to_id: p_fridge, drop_id: id });
+      lb += r.lb;
+    }
+    F.drops.unshift({ id, fridge_id: p_fridge, fridge_name: b.name, fridge_addr: b.addr, on_date: today, at: new Date().toISOString(),
+      by: me().id, org: me().org ?? null, status: p_status, photo: p_photo, checks: p_checks ?? {}, note: p_note?.trim() || null,
+      lb: Math.round(lb * 10) / 10, map_posted_at: null, map_error: null });
+    Object.assign(b, { state: "packing", changed_at: new Date().toISOString() });
+    return { data: id, error: null };
+  }
+
+  function compostPickup({ p_lb = null, p_who = null }) {
+    if (!staff()) return fail("Only Seed's crew can close out compost.");
+    const bin = stock().filter(r => r.place === "compost");
+    if (!bin.length) return fail("The compost bin is empty.");
+    if (p_lb !== null && p_lb < 0) return fail("Weight can't be below zero.");
+    const est = bin.reduce((a, r) => a + r.lb, 0);
+    const id = crypto.randomUUID();
+    F.pickups.unshift({ id, on_date: today, at: new Date().toISOString(), lb: Math.round((p_lb ?? est) * 10) / 10, who: p_who?.trim() || null, by: me().id });
+    for (const r of bin) {
+      ev({ item: r.item, kind: r.kind, other_kind: r.other_kind, unit: r.unit, lb_per: round3(r.lb / r.amt), amt: r.amt,
+        from_kind: "compost", to_kind: "pickup", pickup_id: id });
+    }
+    return { data: id, error: null };
   }
 
   async function rpc(fn, args) {
@@ -268,6 +453,12 @@
     if (fn === "save_intake") return saveIntake(args);
     if (fn === "sort_part") return sortPart(args);
     if (fn === "undo_part") return undoPart(args);
+    if (fn === "move_food") return moveFood(args);
+    if (fn === "save_count") return saveCount(args);
+    if (fn === "set_box") return setBox(args);
+    if (fn === "boxes_going") return boxesGoing();
+    if (fn === "close_drop") return closeDrop(args);
+    if (fn === "compost_pickup") return compostPickup(args);
     return fail(`no rpc ${fn}`);
   }
 
@@ -275,6 +466,18 @@
     createClient: () => ({
       from: query,
       rpc,
+      storage: {
+        from: bucket => ({
+          upload: async (path, file, opts) => {
+            F.calls.push({ upload: path, bucket, type: opts?.contentType, size: file?.size });
+            if (F.offline) return fail("Failed to fetch");
+            if (!member()) return fail("new row violates row-level security policy");
+            if (F.uploads.some(u => u.bucket === bucket && u.path === path)) return fail("The resource already exists");
+            F.uploads.push({ bucket, path, size: file?.size, type: opts?.contentType });
+            return { data: { path }, error: null };
+          },
+        }),
+      },
       auth: {
         getSession: async () => ({ data: { session: F.session } }),
         signInWithPassword: async ({ email, password }) => {
@@ -298,7 +501,7 @@
   window.fetch = async (url, opts = {}) => {
     const u = String(url);
     if (F.fakeWeb && u.startsWith("http://map.test/rest/v1/")) {
-      F.calls.push({ map: u, headers: opts.headers });
+      F.calls.push({ map: u, method: opts.method ?? "GET", headers: opts.headers });
       if (F.offline) throw new TypeError("Failed to fetch");
       return json(200, u.includes("/fridges?") ? F.map.fridges : F.map.reports);
     }

@@ -1,6 +1,6 @@
 // Seed Theater. Signing in, join links, people, the tabs, and putting the app
-// on a phone's home screen. Intake and Sort live in intake.js. The rest of the
-// food screens in mockups/index.html move in next.
+// on a phone's home screen. Intake and Sort live in intake.js, Fridges and
+// Drop-off in fridges.js. Store, Reports and Today are still in the mockup.
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -96,7 +96,7 @@ async function boot() {
 
   const { data: { session } } = await sb.auth.getSession();
   if (!session) return login();
-  if (state.lastId !== session.user.id) { forgetFood(); state.lastId = session.user.id; }
+  if (state.lastId !== session.user.id) { forget(); state.lastId = session.user.id; }
 
   // The saved copy of "me" lets the app open where there's no signal.
 
@@ -125,17 +125,24 @@ function start() {
   route();
 }
 
+// Drivers only ever see Drop-off.
+
 function route() {
   if (!state.me) return;
   closeSheet();
   tabs();
   const h = location.hash;
-  const staff = state.me.role !== "driver";
+  if (state.me.role === "driver") return dropoff();
   if (h === "#people" && state.me.role === "admin") return people();
-  if (h === "#intake" && staff) return intake();
-  if (h === "#sort" && staff) return sort();
+  if (h === "#intake") return intake();
+  if (h === "#sort") return sort();
+  if (h === "#fridges") return fridges();
+  if (h.startsWith("#fridge-")) return fridgePage();
+  if (h === "#dropoff") return dropoff();
   home();
 }
+
+const forget = () => { forgetFood(); forgetTrip(); };
 
 // Staff get a tab for each screen that's built. Drivers get no tabs.
 
@@ -146,13 +153,15 @@ function tabs() {
   document.body.classList.toggle("nav", staff);
   if (!staff) return;
   const h = location.hash;
-  const on = h === "#sort" ? "#intake" : ["#intake", "#people"].includes(h) ? h : "#";
+  const on = h === "#sort" ? "#intake" : h.startsWith("#fridge-") ? "#fridges" : ["#intake", "#fridges", "#dropoff", "#people"].includes(h) ? h : "#";
   const n = food.waiting.length;
   const tab = (href, icon, label, extra = "") =>
     `<a href="${href}" class="${on === href ? "on" : ""}"><span class="i" aria-hidden="true">${icon}</span>${label}${extra}</a>`;
   nav.innerHTML = `<div class="in">
     ${tab("#", "⌂\uFE0E", "Home")}
     ${tab("#intake", "＋", "Intake", `<span class="nb" aria-label="${n} to sort">${n || ""}</span>`)}
+    ${tab("#fridges", "▣", "Fridges")}
+    ${tab("#dropoff", "➜", "Drop-off")}
     ${state.me.role === "admin" ? tab("#people", "☺\uFE0E", "People") : ""}
   </div>`;
 }
@@ -167,7 +176,7 @@ function off() {
 
 async function signOut() {
   state.me = null;
-  forgetFood();
+  forget();
   closeSheet();
   await sb.auth.signOut({ scope: "local" }).catch(() => {});
   store.del("seed.me");
@@ -291,23 +300,22 @@ async function join(code) {
 
 // ── home and menu ───────────────────────────────────────────────────────────
 
-// Home stands in for Today until that screen moves in.
+// Home stands in for Today until that screen moves in. Drivers never see it.
 
 async function home() {
   const role = state.me.role;
-  const staff = role !== "driver";
   const html = () => `<h1>Hi, ${esc(firstName(state.me.name))}</h1>
     <p class="sub">You're signed in as ${roleText(role)}.</p>
-    ${staff ? `<div class="acts"><a class="btn" href="#intake">＋ New intake</a></div>${waitingNote()}` : ""}
+    <div class="btns acts"><a class="btn" href="#intake">＋ New intake</a><a class="btn alt" href="#dropoff">Drop-off</a></div>
+    ${waitingNote()}
     ${role === "admin" ? `<a class="card hit" href="#people" style="margin-top:12px">
       <div class="nm">People</div>
       <div class="small muted">Invite volunteers and admins. Send someone a new sign-in link.</div>
     </a>` : ""}
-    <div class="note narrow">${staff ? "Store, fridges, drop-offs and reports move in from the mockup next." : "The drop-off steps move in next."}</div>`;
+    <div class="note narrow">The store, reports, and today's appointments move in from the mockup next.</div>`;
   show(html());
-  if (!staff) return;
   try { await loadFood(["waiting"]); } catch { return; }
-  if (state.me && !["#intake", "#sort", "#people"].includes(location.hash)) paint(html());
+  if (state.me && (location.hash === "" || location.hash === "#")) paint(html());
 }
 
 function menu() {
@@ -539,6 +547,7 @@ matchMedia("(min-width: 900px)").addEventListener("change", () => {
   if (!state.me) return;
   if (location.hash === "#intake") drawIntake();
   if (location.hash === "#sort") drawSort();
+  if (location.hash === "#dropoff" || state.me.role === "driver") drawDrop();
 });
 
 // A session can end elsewhere, e.g. a new sign-in link on another phone.

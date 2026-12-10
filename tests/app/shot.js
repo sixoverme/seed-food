@@ -38,4 +38,28 @@
   }
   if (shot === "sort") await to("#sort");
   if (shot === "sort-line") { await to("#sort"); $("[data-sort]").click(); await tick(); $('#destSeg [data-v="box"]').click(); }
+  if (shot === "fridges") await to("#fridges");
+  if (shot === "fridge") await to(`#fridge-${FAKE.M.north}`);
+  if (shot === "compost") { await to("#fridges"); $("#pickedUp").click(); }
+  if (shot === "dropoff") await to("#dropoff");
+  const stop = async () => {
+    await to("#dropoff"); $("#startDrop").click(); await tick();
+    const cv = document.createElement("canvas");
+    cv.width = 400; cv.height = 240;
+    const g = cv.getContext("2d");
+    g.fillStyle = "#dfe8e2"; g.fillRect(0, 0, 400, 240);
+    g.fillStyle = "#4f8a3a"; [90, 130, 170].forEach(x => { g.beginPath(); g.arc(x, 130, 18, 0, 7); g.fill(); });
+    g.fillStyle = "#c8962a"; g.fillRect(60, 40, 60, 40); g.fillRect(130, 40, 60, 40);
+    trip.photo = new Blob(["x"], { type: "image/jpeg" });
+    trip.url = cv.toDataURL("image/jpeg");
+    trip.status = "low";
+    drawDrop();
+  };
+  if (shot === "stop") await stop();
+  if (shot === "done") {
+    await stop();
+    Object.assign(trip, { step: 2, name: "Riverside Fridge", kept: goingBox(FAKE.M.river).lines, lb: boxLb(goingBox(FAKE.M.river).lines) });
+    drawDrop(true);
+  }
+  if (shot === "driver") { FAKE.session = { user: { id: FAKE.DRIVER } }; history.replaceState(null, "", `/?shot=${shot}`); await boot(); await tick(300); }
 })();

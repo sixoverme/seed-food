@@ -9,7 +9,8 @@ It is Seed's app, separate from the fridge map. It reads and posts to the map on
 - Supabase: Postgres + Auth + one Edge Function (`claim`)
 - Netlify hosts `public/`
 - `vendor/supabase-2.117.2.js` is supabase-js (MIT), kept local so the app opens with no signal
-- Sort reads the fridge map's public fridge list with the map's own public key (in `config.js`). It never writes to the map yet.
+- Sort, Fridges and Drop-off read the fridge map's public fridge list with the map's own public key (in `config.js`). Nothing writes to the map.
+- Drop photos go to Seed's private `drops` storage bucket, shrunk to about 1600px first.
 - A barcode Seed hasn't logged is looked up on Open Food Facts. Only the barcode is sent.
 
 ## Screens built
@@ -19,8 +20,12 @@ It is Seed's app, separate from the fridge map. It reads and posts to the map on
 | Sign in, join, People | Invite links, passwords, turning access on and off |
 | Intake | Pick the donor and date, then log lines by weighing, counting, or scanning. The intake in progress stays on the phone until it's saved. |
 | Sort | Each new line splits into parts: a store spot, a fridge box, or compost. Undo per part. |
+| Fridges | Each fridge's box: fix amounts, move food out, add from the store, mark ready. Close out the compost bin. |
+| Drop-off | Take ready boxes, pick the stop, uncheck what didn't go in, run the maintenance checks, photo, how full, close. Drivers see only this. |
 
-Store, Fridges, Drop-off, Reports and Today are still in `mockups/index.html`.
+Store, Reports, Today and Donors are still in `mockups/index.html`.
+
+The app never writes to the fridge map. A closed drop is saved in Seed's database with `map_posted_at` empty.
 
 ## Sign-in
 

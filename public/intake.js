@@ -82,6 +82,9 @@ const food = {
   waiting: [],
   spots: [],
   boxes: [],
+  stock: [],
+  pickups: [],
+  going: [],
   products: {},
   fridges: null,
   fridgesAt: 0,
@@ -93,14 +96,17 @@ const FOOD_Q = {
   lines: () => sb.from("lines").select("id, intake_id, item, kind, other_kind, how, unit, lb_per").order("id", { ascending: false }).limit(1000),
   waiting: () => sb.from("to_sort").select("*").order("id"),
   spots: () => sb.from("spots").select("*").order("name"),
-  boxes: () => sb.from("boxes").select("fridge_id, name, state"),
+  boxes: () => sb.from("boxes").select("fridge_id, name, addr, state, changed_at"),
+  stock: () => sb.from("stock").select("*"),
+  pickups: () => sb.from("pickups").select("*").order("at", { ascending: false }).limit(20),
+  going: () => sb.rpc("boxes_going"),
 };
 
 async function loadFood(keys) {
   const res = await Promise.all(keys.map(k => FOOD_Q[k]()));
   const bad = res.find(r => r.error);
   if (bad) throw new Error(bad.error.message);
-  keys.forEach((k, i) => (food[k] = res[i].data));
+  keys.forEach((k, i) => (food[k] = res[i].data ?? []));
   if (keys.includes("lines") || keys.includes("intakes")) catalog.cache = null;
 }
 
@@ -108,6 +114,7 @@ async function loadFood(keys) {
 
 async function foodScreen(keys, draw) {
   const here = location.hash;
+  foodScreen.drawn = null;
   show(`<p class="muted">Loading…</p>`);
   try {
     await loadFood(keys);
@@ -116,7 +123,16 @@ async function foodScreen(keys, draw) {
     return;
   }
   tabs();
-  if (location.hash === here && state.me) draw(true);
+  if (location.hash !== here || !state.me) return;
+  draw(true);
+  foodScreen.drawn = here;
+}
+
+// The fridge map can answer after the screen is drawn. Its statuses fill in
+// then, if they're still on that screen.
+
+function withMap(here, redraw) {
+  loadFridges().then(() => { if (location.hash === here && foodScreen.drawn === here) redraw(); }, () => {});
 }
 
 // Signing out, or in as someone else, starts clean. The fridge list is public
@@ -125,7 +141,7 @@ async function foodScreen(keys, draw) {
 function forgetFood() {
   draft = lineDraft = null;
   Object.assign(pick, { q: "", donor: null, date: "", changing: false });
-  Object.assign(food, { donors: [], intakes: [], lines: [], waiting: [], spots: [], boxes: [], products: {} });
+  Object.assign(food, { donors: [], intakes: [], lines: [], waiting: [], spots: [], boxes: [], stock: [], pickups: [], going: [], products: {} });
   catalog.cache = null;
 }
 
@@ -767,7 +783,7 @@ async function loadFridges() {
   food.fridges = list.map(f => {
     const r = last[f.id];
     const fresh = r && r.status in NEED && Date.now() - Date.parse(r.created_at) < (f.decay_hours ?? 48) * 3600e3;
-    return { id: f.id, name: f.name, addr: f.address ?? "", map: fresh ? r.status : "stale" };
+    return { id: f.id, name: f.name, addr: f.address ?? "", map: fresh ? r.status : "stale", at: r?.created_at ?? null };
   }).sort((a, b) => NEED[a.map] - NEED[b.map] || a.name.localeCompare(b.name));
   food.fridgesAt = Date.now();
   return food.fridges;
@@ -819,6 +835,103 @@ function bestSpot(kind) {
   return (live.find(s => s.kinds?.includes(kind)) ?? live[0])?.id ?? "new";
 }
 
+
+// ── where food goes ─────────────────────────────────────────────────────────
+
+// Sort and Move both send food to a store spot, a fridge box, or compost. P
+// holds the choice. P.not is a fridge to leave off the list, because the food
+// is already in its box.
+
+const boxOut = fid => food.boxes.some(b => b.fridge_id === fid && b.state === "out");
+const openFridges = P => (food.fridges ?? []).filter(f => !boxOut(f.id) && f.id !== P.not);
+
+function newDest(kind, extra) {
+  return { dest: "store", spot: bestSpot(kind), newSpot: "", fridge: null, not: null, error: "", amt: "", ...extra };
+}
+
+const destReady = P => (P.dest !== "store" || P.spot !== "new" || P.newSpot.trim())
+  && (P.dest !== "box" || openFridges(P).some(f => f.id === P.fridge));
+
+function destPicker(P, boxWord = "Fridge box") {
+  return `<div class="seg dest" id="destSeg">
+      <button data-v="store" class="${P.dest === "store" ? "on" : ""}">Our store</button>
+      <button data-v="box" class="${P.dest === "box" ? "on" : ""}">${boxWord}</button>
+      <button data-v="compost" class="${P.dest === "compost" ? "on" : ""}">Compost</button>
+    </div>
+    <div id="destDetail" style="margin-top:10px">${destDetail(P)}</div>`;
+}
+
+function destDetail(P) {
+  if (P.dest === "store") {
+    const live = food.spots.filter(s => !s.removed_at);
+    return `<select class="t" id="spotSel" aria-label="Which spot">${live.map(s => `<option value="${s.id}" ${s.id === P.spot ? "selected" : ""}>${esc(s.name)}</option>`).join("")}
+        <option value="new" ${P.spot === "new" ? "selected" : ""}>＋ New spot…</option></select>
+      ${P.spot === "new" ? `<input class="t" id="newSpot" style="margin-top:8px" maxlength="60" placeholder="name the shelf, fridge, or bin" value="${esc(P.newSpot)}" autocomplete="off">` : ""}`;
+  }
+  if (P.dest === "box") {
+    if (P.error) return `<p class="err" style="margin:0 2px">Can't load the fridge list. ${esc(P.error)}</p>`;
+    if (!food.fridges) return `<p class="small muted" style="margin:0 2px">Loading the fridge list…</p>`;
+    const list = openFridges(P);
+    const away = food.fridges.filter(f => boxOut(f.id)).length;
+    if (!list.some(f => f.id === P.fridge)) P.fridge = list[0]?.id ?? null;
+    return `<select class="t" id="frSel" aria-label="Which fridge">${list.map(f =>
+        `<option value="${f.id}" ${f.id === P.fridge ? "selected" : ""}>${esc(f.name)} · ${esc(f.addr)} · ${MAPWORD[f.map]}</option>`).join("")}</select>
+      <p class="small muted" style="margin:6px 2px 0">Every fridge and blessing box on the map, emptiest first.${away ? ` ${away} with a box out for delivery ${away === 1 ? "isn't" : "aren't"} listed.` : ""}</p>`;
+  }
+  return `<p class="small muted" style="margin:0 2px">Goes in the compost bin until the compost partner picks it up. Counts toward food kept out of the landfill.</p>`;
+}
+
+// redraw(focus) draws the sheet again. check() rechecks its button.
+
+function bindDest(b, P, redraw, check, isOpen) {
+  b.querySelectorAll("#destSeg button").forEach(y => y.onclick = () => {
+    P.dest = y.dataset.v;
+    redraw("#partIn");
+    if (P.dest === "box" && !food.fridges && !P.error) {
+      loadFridges()
+        .catch(e => { P.error = e.message; })
+        .then(() => { if (isOpen() && P.dest === "box") redraw("#partIn"); });
+    }
+  });
+  const ss = $("#spotSel", b);
+  if (ss) ss.onchange = () => { P.spot = ss.value; redraw(P.spot === "new" ? "#newSpot" : "#partIn"); };
+  const ns = $("#newSpot", b);
+  if (ns) ns.oninput = () => { P.newSpot = ns.value; check(); };
+  const fs = $("#frSel", b);
+  if (fs) fs.onchange = () => { P.fridge = fs.value; check(); };
+}
+
+// Puts the choice in the database's terms. A new spot is made here, set up for
+// the kind of food going into it.
+
+async function destOf(P, kind) {
+  if (P.dest === "compost") return { to: "compost", toId: null, name: null, addr: null };
+  if (P.dest === "box") {
+    const f = food.fridges.find(x => x.id === P.fridge);
+    return { to: "box", toId: f.id, name: f.name, addr: f.addr };
+  }
+  if (P.spot === "new") {
+    const kinds = kind in KIND && kind !== "other" ? [kind] : [];
+    const { data, error } = await sb.from("spots").insert({ name: P.newSpot.trim(), kinds }).select().single();
+    if (error) throw error;
+    food.spots.push(data);
+    Object.assign(P, { spot: data.id, newSpot: "" });
+  }
+  return { to: "spot", toId: P.spot, name: null, addr: null };
+}
+
+// One sheet open at a time. isOpen() tells a slow reply whether its sheet is
+// still the one showing.
+
+function sheetToken() {
+  const me = {};
+  sheetToken.open = me;
+  return () => sheetToken.open === me && $("#sheet").classList.contains("show");
+}
+
+
+// ── sort sheet ──────────────────────────────────────────────────────────────
+
 // Puts part of a line somewhere. Weighed lines take a weight off the scale,
 // counted lines take a count. Weighed parts may read a little over what's
 // left, because a second weigh never matches the first.
@@ -827,17 +940,9 @@ function splitSheet(id) {
   const row = food.waiting.find(x => x.id === id);
   if (!row) return;
   const L = { ...row, parts: [...row.parts], amt_left: Number(row.amt_left) };
-  const P = { dest: "store", spot: bestSpot(L.kind), fridge: null, amt: "", newSpot: "" };
-  const me = {};
-  splitSheet.open = me;
-  const open = () => splitSheet.open === me && $("#sheet").classList.contains("show");
-  const out = fid => food.boxes.some(b => b.fridge_id === fid && b.state === "out");
-  const openFridges = () => (food.fridges ?? []).filter(f => !out(f.id));
-  const fits = () => +P.amt > 0
-    && (L.unit === "lb" || +P.amt <= L.amt_left + 1e-9)
-    && (P.dest !== "store" || P.spot !== "new" || P.newSpot.trim())
-    && (P.dest !== "box" || openFridges().some(f => f.id === P.fridge));
-  let fridgeError = "";
+  const P = newDest(L.kind);
+  const open = sheetToken();
+  const fits = () => +P.amt > 0 && (L.unit === "lb" || +P.amt <= L.amt_left + 1e-9) && destReady(P);
 
   // After each change, the sheet shows it right away, then takes what's left
   // from the database. A line that's all sorted leaves to_sort, so the local
@@ -855,26 +960,6 @@ function splitSheet(id) {
     else tabs();
   };
 
-  const destDetail = () => {
-    if (P.dest === "store") {
-      const live = food.spots.filter(s => !s.removed_at);
-      return `<select class="t" id="spotSel" aria-label="Which spot">${live.map(s => `<option value="${s.id}" ${s.id === P.spot ? "selected" : ""}>${esc(s.name)}</option>`).join("")}
-          <option value="new" ${P.spot === "new" ? "selected" : ""}>＋ New spot…</option></select>
-        ${P.spot === "new" ? `<input class="t" id="newSpot" style="margin-top:8px" maxlength="60" placeholder="name the shelf, fridge, or bin" value="${esc(P.newSpot)}" autocomplete="off">` : ""}`;
-    }
-    if (P.dest === "box") {
-      if (fridgeError) return `<p class="err" style="margin:0 2px">Can't load the fridge list. ${esc(fridgeError)}</p>`;
-      if (!food.fridges) return `<p class="small muted" style="margin:0 2px">Loading the fridge list…</p>`;
-      const list = openFridges();
-      const away = food.fridges.length - list.length;
-      if (!list.some(f => f.id === P.fridge)) P.fridge = list[0]?.id ?? null;
-      return `<select class="t" id="frSel" aria-label="Which fridge">${list.map(f =>
-          `<option value="${f.id}" ${f.id === P.fridge ? "selected" : ""}>${esc(f.name)} · ${esc(f.addr)} · ${MAPWORD[f.map]}</option>`).join("")}</select>
-        <p class="small muted" style="margin:6px 2px 0">Every fridge and blessing box on the map, emptiest first.${away ? ` ${away} with a box out for delivery ${away === 1 ? "isn't" : "aren't"} listed.` : ""}</p>`;
-    }
-    return `<p class="small muted" style="margin:0 2px">Goes in the compost bin until the compost partner picks it up. Counts toward food kept out of the landfill.</p>`;
-  };
-
   const draw = (b, focus) => {
     const rest = Math.max(0, L.amt_left);
     const next = food.waiting.find(w => w.id !== L.id);
@@ -885,12 +970,7 @@ function splitSheet(id) {
         <button class="x" data-undo="${p.id}" aria-label="Undo">×</button></div>`).join("")}</div>` : ""}
       ${rest > 0 ? `
       <label class="f">Where's this part going?</label>
-      <div class="seg dest" id="destSeg">
-        <button data-v="store" class="${P.dest === "store" ? "on" : ""}">Our store</button>
-        <button data-v="box" class="${P.dest === "box" ? "on" : ""}">Fridge box</button>
-        <button data-v="compost" class="${P.dest === "compost" ? "on" : ""}">Compost</button>
-      </div>
-      <div id="destDetail" style="margin-top:10px">${destDetail()}</div>
+      ${destPicker(P)}
       <label class="f" for="partIn">${L.unit === "lb" ? "Weight of this part" : "How many"}</label>
       <div class="row">
         <input class="t" id="partIn" inputmode="decimal" placeholder="0" value="${esc(P.amt)}" style="width:130px;font-size:22px;font-weight:700;text-align:center">
@@ -908,16 +988,7 @@ function splitSheet(id) {
       put.busy = true;
       busy($("#putBtn", b), "Saving…");
       try {
-        let to = P.dest === "store" ? "spot" : P.dest, toId = null, name = null, addr = null;
-        if (to === "spot" && P.spot === "new") {
-          const kinds = L.kind in KIND && L.kind !== "other" ? [L.kind] : [];
-          const { data, error } = await sb.from("spots").insert({ name: P.newSpot.trim(), kinds }).select().single();
-          if (error) throw error;
-          food.spots.push(data);
-          Object.assign(P, { spot: data.id, newSpot: "" });
-        }
-        if (to === "spot") toId = P.spot;
-        if (to === "box") ({ id: toId, name, addr } = food.fridges.find(f => f.id === P.fridge));
+        const { to, toId, name, addr } = await destOf(P, L.kind);
         const amt = +P.amt;
         const { data: ev, error } = await sb.rpc("sort_part", { p_line: L.id, p_to: to, p_to_id: toId, p_amt: amt, p_name: name, p_addr: addr });
         if (error) throw error;
@@ -932,21 +1003,7 @@ function splitSheet(id) {
       if (open()) draw(b, "#partIn");
     };
 
-    b.querySelectorAll("#destSeg button").forEach(y => y.onclick = () => {
-      P.dest = y.dataset.v;
-      draw(b, "#partIn");
-      if (P.dest === "box" && !food.fridges && !fridgeError) {
-        loadFridges()
-          .catch(e => { fridgeError = e.message; })
-          .then(() => { if (open() && P.dest === "box") draw(b, "#partIn"); });
-      }
-    });
-    const ss = $("#spotSel", b);
-    if (ss) ss.onchange = () => { P.spot = ss.value; draw(b, P.spot === "new" ? "#newSpot" : "#partIn"); };
-    const ns = $("#newSpot", b);
-    if (ns) ns.oninput = () => { P.newSpot = ns.value; check(); };
-    const fs = $("#frSel", b);
-    if (fs) fs.onchange = () => { P.fridge = fs.value; check(); };
+    bindDest(b, P, f => draw(b, f), check, open);
     const pi = $("#partIn", b);
     if (pi) {
       pi.oninput = () => { P.amt = pi.value; check(); };
