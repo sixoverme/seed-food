@@ -30,6 +30,15 @@ Today and Donors are still in `mockups/index.html`. Printed QR labels for spots 
 
 The app never writes to the fridge map. A closed drop is saved in Seed's database with `map_posted_at` empty.
 
+## Demo
+
+https://sixoverme.github.io/seed-food/ runs the app against a fake Supabase with made-up data. Nothing is saved, and a reload starts it over. The sign-in screen offers three demo accounts: an admin, a volunteer, and a partner-org driver. Sort and Drop-off read the real fridge map's public list and never write to it.
+
+- `./demo.sh` serves the same demo on http://localhost:8780
+- `./demo.sh --build DIR` writes it as a static site
+- `.github/workflows/pages.yml` builds and publishes it on every push to `master`
+- `demo/demo.js` adds the demo strip and account buttons. It's never part of the real app.
+
 ## Sign-in
 
 | Step | What happens |
@@ -66,4 +75,4 @@ A free Supabase project pauses after a week with no use. Daily use keeps it awak
 - `tests/functions.mjs` runs the claim function in Deno against a fake API
 - `tests/app` drives the real app in headless Chrome against a fake Supabase, fake fridge map, and fake Open Food Facts
 - `tests/app/shot.js` + `preview.html` render each screen at phone width, and intake at laptop width, for a look
-- `./demo.sh` serves the app on http://localhost:8780 against the fake Supabase, with the real fridge map
+- `./demo.sh` serves the demo locally (see Demo above)

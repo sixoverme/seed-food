@@ -429,7 +429,7 @@ function inviteSheet() {
 }
 
 function linkSheet(code, who, expires) {
-  const url = `${location.origin}/?join=${code}`;
+  const url = `${location.origin}${location.pathname}?join=${code}`;
   openSheet(`<h1>Send this link</h1>
     <p class="sub">Text it to ${who ? esc(who) : "them"}. It works once and runs out ${expires ? day(expires) : "in 14 days"}.</p>
     <input class="t" id="lurl" value="${esc(url)}" readonly>
