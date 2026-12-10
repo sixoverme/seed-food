@@ -19,4 +19,23 @@
   if (shot === "invite") { await peopleOpen(); $("#invite").click(); }
   if (shot === "link") { await peopleOpen(); $("#invite").click(); $("#iname").value = "Dee"; $("#imake").click(); await tick(300); }
   if (shot === "person") { await peopleOpen(); $(`[data-person="${FAKE.VOL}"]`).click(); }
+
+  // Food screens. An intake in progress is put on the phone first.
+
+  const lines = () => store.set(`seed.intake.${FAKE.ADMIN}`, { donor: FAKE.D.north, date: todayIso(), lines: [
+    { item: "Cabbage", kind: "produce", how: "weigh", qty: 96.5, unit: "lb", lb_per: 1 },
+    { item: "Watermelon", kind: "produce", how: "count", qty: 5, unit: "each", lb_per: 18 },
+    { item: "Takis", kind: "grocery", how: "scan", qty: 12, unit: "pkg", lb_per: 0.62, upc: "0757528007544" },
+    { item: "Bar soap", kind: "nonfood", how: "count", qty: 24, unit: "each", lb_per: 0.25 },
+  ] });
+  const to = async hash => { await as(FAKE.ADMIN); location.hash = hash; await tick(400); };
+  if (shot === "intake") await to("#intake");
+  if (shot === "lines" || shot === "desk") { lines(); await to("#intake"); }
+  if (shot === "line") { lines(); await to("#intake"); $("[data-addline]").click(); await tick(); $("#itm").value = "Apples"; $("#itm").dispatchEvent(new Event("change")); }
+  if (shot === "scan-new") {
+    lines(); await to("#intake"); $("[data-scan]").click(); await tick();
+    $("#upcIn").value = "0041220576463"; $("#upcIn").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" })); await tick(400);
+  }
+  if (shot === "sort") await to("#sort");
+  if (shot === "sort-line") { await to("#sort"); $("[data-sort]").click(); await tick(); $('#destSeg [data-v="box"]').click(); }
 })();

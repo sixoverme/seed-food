@@ -21,18 +21,7 @@ const as = async (role, uid = "") => {
   if (role) await db.exec(`set role ${role}`);
 };
 
-await db.exec(`
-  create role anon; create role authenticated; create role service_role;
-  create schema auth;
-  grant usage on schema auth to anon, authenticated, service_role;
-  create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('test.uid', true), '')::uuid $$;
-  create table auth.users (id uuid primary key default gen_random_uuid(), email text unique);
-  create table auth.sessions (id serial primary key, user_id uuid references auth.users (id));
-  grant usage on schema public to anon, authenticated, service_role;
-  alter role service_role bypassrls;
-  alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
-  alter default privileges in schema public grant all on functions to anon, authenticated, service_role;
-`);
+await db.exec(readFileSync(new URL("./stub.sql", import.meta.url), "utf8"));
 await db.exec(readFileSync(process.argv[2], "utf8"));
 ok(true, "migration applies");
 

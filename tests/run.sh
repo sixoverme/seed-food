@@ -10,11 +10,16 @@ ROOT="$(dirname "$T")"
 export PATH="/home/daniel/.nvm/versions/node/v22.13.0/bin:$PATH"
 fail=0
 
+MIG="$(mktemp)"
+
 echo "== SQL rules"
 cd "$T/sql"
 [ -d node_modules ] || npm install --silent
-for m in "$ROOT"/supabase/migrations/*.sql; do cat "$m"; echo; done > /tmp/seed-migrations.sql
-node test.mjs /tmp/seed-migrations.sql || fail=1
+for m in "$ROOT"/supabase/migrations/*.sql; do cat "$m"; echo; done > "$MIG"
+node test.mjs "$MIG" || fail=1
+
+echo "== Food rules"
+node food.mjs "$MIG" || fail=1
 
 echo "== Claim function"
 node "$T/functions.mjs" "$ROOT" || fail=1
@@ -25,11 +30,11 @@ PROF="$(mktemp -d)"
 cp -r "$ROOT/public/." "$WEB/"
 cp "$T/app/stub.js" "$WEB/vendor/supabase-2.117.2.js"
 cp "$T/app/flows.js" "$WEB/flows.js"
-printf 'window.SEED_CONFIG = { url: "http://fake.test", anonKey: "anon-key" };\n' > "$WEB/config.js"
+printf 'window.SEED_CONFIG = { url: "http://fake.test", anonKey: "anon-key", map: { url: "http://map.test", anonKey: "map-key" } };\n' > "$WEB/config.js"
 sed -i 's#<script src="/app.js"></script>#&\n<script src="/flows.js"></script>#' "$WEB/index.html"
 setsid python3 -m http.server 8771 --directory "$WEB" > /dev/null 2>&1 < /dev/null &
 SERVER=$!
-trap 'kill $SERVER 2>/dev/null; rm -rf "$WEB" "$PROF" /tmp/seed-migrations.sql' EXIT
+trap 'kill $SERVER 2>/dev/null; rm -rf "$WEB" "$PROF" "$MIG"' EXIT
 sleep 1
 res="$(google-chrome --headless=new --disable-gpu --no-sandbox --user-data-dir="$PROF" --window-size=390,844 \
   --virtual-time-budget=60000 --dump-dom "http://localhost:8771/" 2>/dev/null \

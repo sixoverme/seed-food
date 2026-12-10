@@ -1,5 +1,6 @@
-// Seed Theater. Signing in, join links, people, and putting the app on a
-// phone's home screen. The food screens in mockups/index.html move in next.
+// Seed Theater. Signing in, join links, people, the tabs, and putting the app
+// on a phone's home screen. Intake and Sort live in intake.js. The rest of the
+// food screens in mockups/index.html move in next.
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -86,6 +87,7 @@ async function boot() {
   $("#meBtn").hidden = true;
   state.me = null;
   closeSheet();
+  tabs();
   banner();
   if (!sb) return show(`<h1>Not connected yet</h1><p class="sub">Put Seed's Supabase address and public key in config.js.</p>`);
 
@@ -94,6 +96,7 @@ async function boot() {
 
   const { data: { session } } = await sb.auth.getSession();
   if (!session) return login();
+  if (state.lastId !== session.user.id) { forgetFood(); state.lastId = session.user.id; }
 
   // The saved copy of "me" lets the app open where there's no signal.
 
@@ -124,9 +127,37 @@ function start() {
 
 function route() {
   if (!state.me) return;
-  if (location.hash === "#people" && state.me.role === "admin") return people();
+  closeSheet();
+  tabs();
+  const h = location.hash;
+  const staff = state.me.role !== "driver";
+  if (h === "#people" && state.me.role === "admin") return people();
+  if (h === "#intake" && staff) return intake();
+  if (h === "#sort" && staff) return sort();
   home();
 }
+
+// Staff get a tab for each screen that's built. Drivers get no tabs.
+
+function tabs() {
+  const nav = $("#tabs");
+  const staff = !!state.me && state.me.role !== "driver";
+  nav.hidden = !staff;
+  document.body.classList.toggle("nav", staff);
+  if (!staff) return;
+  const h = location.hash;
+  const on = h === "#sort" ? "#intake" : ["#intake", "#people"].includes(h) ? h : "#";
+  const n = food.waiting.length;
+  const tab = (href, icon, label, extra = "") =>
+    `<a href="${href}" class="${on === href ? "on" : ""}"><span class="i" aria-hidden="true">${icon}</span>${label}${extra}</a>`;
+  nav.innerHTML = `<div class="in">
+    ${tab("#", "⌂\uFE0E", "Home")}
+    ${tab("#intake", "＋", "Intake", `<span class="nb" aria-label="${n} to sort">${n || ""}</span>`)}
+    ${state.me.role === "admin" ? tab("#people", "☺\uFE0E", "People") : ""}
+  </div>`;
+}
+
+const roleText = r => r === "admin" ? "an admin" : r === "driver" ? "a driver" : "a volunteer";
 
 function off() {
   show(`<h1>Your access is off</h1>
@@ -136,6 +167,7 @@ function off() {
 
 async function signOut() {
   state.me = null;
+  forgetFood();
   closeSheet();
   await sb.auth.signOut({ scope: "local" }).catch(() => {});
   store.del("seed.me");
@@ -259,21 +291,29 @@ async function join(code) {
 
 // ── home and menu ───────────────────────────────────────────────────────────
 
-function home() {
-  const admin = state.me.role === "admin";
-  show(`<h1>Hi, ${esc(firstName(state.me.name))}</h1>
-    <p class="sub">You're signed in as ${admin ? "an admin" : "a volunteer"}.</p>
-    ${admin ? `<a class="card hit" href="#people">
+// Home stands in for Today until that screen moves in.
+
+async function home() {
+  const role = state.me.role;
+  const staff = role !== "driver";
+  const html = () => `<h1>Hi, ${esc(firstName(state.me.name))}</h1>
+    <p class="sub">You're signed in as ${roleText(role)}.</p>
+    ${staff ? `<div class="acts"><a class="btn" href="#intake">＋ New intake</a></div>${waitingNote()}` : ""}
+    ${role === "admin" ? `<a class="card hit" href="#people" style="margin-top:12px">
       <div class="nm">People</div>
       <div class="small muted">Invite volunteers and admins. Send someone a new sign-in link.</div>
     </a>` : ""}
-    <div class="note">Intake, store, boxes and drop-offs move in from the mockup next.</div>`);
+    <div class="note narrow">${staff ? "Store, fridges, drop-offs and reports move in from the mockup next." : "The drop-off steps move in next."}</div>`;
+  show(html());
+  if (!staff) return;
+  try { await loadFood(["waiting"]); } catch { return; }
+  if (state.me && !["#intake", "#sort", "#people"].includes(location.hash)) paint(html());
 }
 
 function menu() {
   const admin = state.me.role === "admin";
   openSheet(`<h1>${esc(state.me.name)}</h1>
-    <p class="sub">${esc(state.me.email)} · ${admin ? "Admin" : "Volunteer"}</p>
+    <p class="sub">${esc(state.me.email)} · ${{ admin: "Admin", volunteer: "Volunteer", driver: "Driver" }[state.me.role]}</p>
     <div class="stack">
       <button class="btn alt" id="mHome">Home</button>
       ${admin ? `<button class="btn alt" id="mPeople">People</button>` : ""}
@@ -329,7 +369,9 @@ function drawPeople() {
         <div class="grow"><div class="nm">${esc(x.name)}</div><div class="small muted">${esc(x.email)}</div></div>
         ${x.id === state.me.id ? `<span class="pill p-blue">You</span>` : ""}
         ${!x.active ? `<span class="pill p-clay">Off</span>`
-          : x.role === "admin" ? `<span class="pill p-green">Admin</span>` : `<span class="pill p-gray">Volunteer</span>`}
+          : x.role === "admin" ? `<span class="pill p-green">Admin</span>`
+          : x.role === "driver" ? `<span class="pill p-blue">Driver${x.org ? ` · ${esc(x.org)}` : ""}</span>`
+          : `<span class="pill p-gray">Volunteer</span>`}
       </div>`).join("")}</div>`, v => {
     $("#invite", v).onclick = inviteSheet;
     v.querySelectorAll("[data-send]").forEach(b => b.onclick = () => {
@@ -489,6 +531,15 @@ window.addEventListener("appinstalled", () => { installEvent = null; banner(); }
 
 window.addEventListener("hashchange", route);
 $("#sheetBg").onclick = closeSheet;
+
+// Turning a tablet or resizing a laptop window switches between the phone and
+// laptop layouts.
+
+matchMedia("(min-width: 900px)").addEventListener("change", () => {
+  if (!state.me) return;
+  if (location.hash === "#intake") drawIntake();
+  if (location.hash === "#sort") drawSort();
+});
 
 // A session can end elsewhere, e.g. a new sign-in link on another phone.
 // Supabase asks that the callback not call it back directly, hence the timeout.

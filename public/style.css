@@ -143,3 +143,101 @@ input.t[readonly] { background: #f0ebe0; }
 .btn.fit { width: auto; padding: 0 16px; flex: none; }
 a.card { display: block; text-decoration: none; color: inherit; }
 .nm { font-weight: 700; }
+
+
+/* ── food screens, carried over from mockups/index.html ── */
+
+a.btn { text-decoration: none; }
+.note a, .sheet a:not(.btn) { color: var(--green); font-weight: 700; }
+button.pill { border: 0; font-family: inherit; }
+.formhead { font-size: 19px; }
+select.t {
+  width: 100%; min-height: 50px; padding: 10px 12px; border-radius: 12px;
+  border: 1.5px solid var(--line); background: var(--card);
+}
+select.t:focus { outline: 3px solid var(--green-soft); border-color: var(--green); }
+.seg.dest button.on[data-v="compost"] { border-color: var(--clay); background: var(--clay-soft); color: var(--clay); }
+.seg.dest button.on[data-v="box"] { border-color: var(--blue); background: var(--blue-soft); color: var(--blue); }
+
+.step { display: flex; align-items: center; border: 1.5px solid var(--line); border-radius: 12px; background: var(--card); overflow: hidden; }
+.step button { width: 54px; height: 50px; border: 0; background: none; font-size: 24px; cursor: pointer; }
+.step input { width: 64px; text-align: center; border: 0; font-size: 22px; font-weight: 700; background: none; }
+input.lbper { width: 80px; min-height: 40px; padding: 6px 8px; text-align: center; font-weight: 700; }
+
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chips button {
+  border: 1.5px solid var(--line); background: var(--card); border-radius: 999px; padding: 8px 12px;
+  font-weight: 700; font-size: 14px; cursor: pointer; min-height: 40px;
+}
+.chips button.on { border-color: var(--green); background: var(--green-soft); color: var(--green); }
+.hit.on { background: var(--green-soft); margin: 0 -14px; padding-left: 14px; padding-right: 14px; }
+
+.dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.bar { height: 10px; border-radius: 6px; background: var(--line); overflow: hidden; }
+.bar i { display: block; height: 100%; background: var(--green); }
+
+table.tbl { width: 100%; border-collapse: collapse; font-size: 15px; }
+table.tbl th { text-align: left; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding: 2px 10px 8px; }
+table.tbl td { padding: 10px; border-top: 1px solid var(--line); vertical-align: middle; }
+table.tbl .num { text-align: right; white-space: nowrap; }
+table.tbl tr.hit:hover td { background: var(--bg); }
+
+/* intake / sort strip */
+.strip { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0 0 16px; }
+.strip a {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 58px;
+  border-radius: 12px; border: 1.5px solid var(--line); background: var(--card); color: var(--ink);
+  font-weight: 700; font-size: 16px; text-decoration: none; text-align: center; padding: 4px 8px;
+}
+.strip a small { font-weight: 400; font-size: 13px; color: var(--muted); }
+.strip a.wait { border-color: var(--gold); background: var(--gold-soft); }
+.strip a.on { border-color: var(--green); background: var(--green-soft); color: var(--green); }
+.strip .ct { display: inline-block; background: var(--gold); color: #fff; border-radius: 99px; font-size: 14px; line-height: 20px; padding: 0 8px; margin-left: 4px; }
+
+/* laptop-only intake parts */
+.desk-head { display: flex; gap: 16px; align-items: flex-start; max-width: 860px; }
+.lf-add { margin-top: 16px; }
+.desk-intake { margin-top: 14px; }
+.desk-intake #howSeg { max-width: 480px; }
+.desk-intake .lf-grid { display: grid; grid-template-columns: 1fr 1fr 240px; grid-template-areas: "what how how" "kind kind add"; gap: 0 24px; }
+.desk-intake .scan-grid { grid-template-columns: 280px minmax(0, 520px); grid-template-areas: "what how"; }
+.desk-intake .lf-what { grid-area: what; }
+.desk-intake .lf-how { grid-area: how; }
+.desk-intake .lf-kind { grid-area: kind; }
+.desk-intake .lf-add { grid-area: add; align-self: end; }
+.desk-split { display: grid; grid-template-columns: minmax(300px, 2fr) minmax(560px, 3fr); gap: 0 24px; align-items: start; }
+
+/* tabs: a bar along the bottom of a phone, a sidebar on a laptop */
+nav.tabs {
+  position: fixed; bottom: 0; left: 0; right: 0; z-index: 6;
+  background: var(--card); border-top: 1px solid var(--line);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+nav.tabs .in { max-width: 460px; margin: 0 auto; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; }
+nav.tabs a { position: relative; text-decoration: none; color: var(--muted); text-align: center; padding: 9px 0 10px; font-size: 12px; font-weight: 700; }
+nav.tabs a .i { display: block; font-size: 21px; line-height: 1.2; }
+nav.tabs a.on { color: var(--green); }
+nav.tabs .nb { position: absolute; top: 4px; left: calc(50% + 6px); background: var(--gold); color: #fff; border-radius: 99px; font-size: 11px; line-height: 17px; min-width: 17px; padding: 0 5px; }
+nav.tabs .nb:empty { display: none; }
+body.nav .app { padding-bottom: 92px; }
+body.nav .toast { bottom: 96px; }
+
+@media (min-width: 900px) {
+  body.nav .app { max-width: none; margin: 0; padding: 0 0 0 232px; }
+  body.nav nav.tabs { top: 0; right: auto; width: 232px; border-top: 0; border-right: 1px solid var(--line); padding-top: 96px; }
+  body.nav nav.tabs .in { grid-auto-flow: row; max-width: none; gap: 2px; padding: 0 12px; }
+  body.nav nav.tabs a { display: flex; align-items: center; gap: 12px; padding: 11px 14px; font-size: 16px; border-radius: 10px; }
+  body.nav nav.tabs a .i { width: 24px; text-align: center; font-size: 19px; }
+  body.nav nav.tabs a:hover { background: var(--bg); }
+  body.nav nav.tabs a.on { background: var(--green-soft); }
+  body.nav nav.tabs .nb { position: static; margin-left: auto; font-size: 13px; line-height: 20px; padding: 0 8px; }
+  body.nav .brand { position: fixed; left: 24px; top: 24px; z-index: 7; }
+  body.nav .top { justify-content: flex-end; padding: 16px 32px; z-index: 7; }
+  body.nav main { padding: 22px 32px 48px; max-width: 1240px; }
+  body.nav #banner { padding: 12px 32px 0; max-width: 720px; }
+  body.nav .toast { bottom: 32px; }
+  .strip { max-width: 560px; }
+  .strip a { flex-direction: row; gap: 10px; min-height: 52px; }
+  .acts, .narrow { max-width: 520px; }
+  .chips button:hover { border-color: #cbbfa8; }
+}

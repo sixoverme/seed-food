@@ -9,6 +9,18 @@ It is Seed's app, separate from the fridge map. It reads and posts to the map on
 - Supabase: Postgres + Auth + one Edge Function (`claim`)
 - Netlify hosts `public/`
 - `vendor/supabase-2.117.2.js` is supabase-js (MIT), kept local so the app opens with no signal
+- Sort reads the fridge map's public fridge list with the map's own public key (in `config.js`). It never writes to the map yet.
+- A barcode Seed hasn't logged is looked up on Open Food Facts. Only the barcode is sent.
+
+## Screens built
+
+| Screen | What it does |
+|---|---|
+| Sign in, join, People | Invite links, passwords, turning access on and off |
+| Intake | Pick the donor and date, then log lines by weighing, counting, or scanning. The intake in progress stays on the phone until it's saved. |
+| Sort | Each new line splits into parts: a store spot, a fridge box, or compost. Undo per part. |
+
+Store, Fridges, Drop-off, Reports and Today are still in `mockups/index.html`.
 
 ## Sign-in
 
@@ -30,7 +42,7 @@ It is Seed's app, separate from the fridge map. It reads and posts to the map on
 2. Run `supabase/migrations/*.sql` in order (SQL editor, or `supabase db push`).
 3. Auth settings: turn OFF "Allow new users to sign up".
 4. Deploy the function: `supabase functions deploy claim --no-verify-jwt --use-api`.
-5. Put the project URL and anon key in `public/config.js`.
+5. Put the project URL and anon key in `public/config.js`. The `map` block is already filled in.
 6. Deploy `public/` to Netlify. Each deploy spends credits, so batch them.
 7. Get the first admin link and open it:
    `select code from invites where label = 'first admin' and claimed_at is null;`
@@ -44,5 +56,6 @@ A free Supabase project pauses after a week with no use. Daily use keeps it awak
 
 - `tests/sql` runs the migrations in PGlite and checks the row rules and claim steps
 - `tests/functions.mjs` runs the claim function in Deno against a fake API
-- `tests/app` drives the real `app.js` in headless Chrome against a fake Supabase
-- `tests/app/shot.js` + `preview.html` render each screen at phone width for a look
+- `tests/app` drives the real app in headless Chrome against a fake Supabase, fake fridge map, and fake Open Food Facts
+- `tests/app/shot.js` + `preview.html` render each screen at phone width, and intake at laptop width, for a look
+- `./demo.sh` serves the app on http://localhost:8780 against the fake Supabase, with the real fridge map

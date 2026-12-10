@@ -205,6 +205,226 @@
     banner();
     ok(/Add to Home Screen/.test(bannerText()) && /sign in one more time/.test(bannerText()) && !$("#bInstall"), "iPhones get Share-menu steps and a heads-up to sign in once more");
 
+    // ── intake ──
+
+    const typeIn = async (sel, v, ev = "input") => { const el = $(sel); el.value = v; el.dispatchEvent(new Event(ev)); await tick(); };
+    const enter = async sel => { $(sel).dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" })); await tick(150); };
+    const kept = () => store.get(`seed.intake.${FAKE.ADMIN}`);
+    const toastText = () => $("#toast").textContent;
+    const ago = n => { const d = new Date(todayIso() + "T12:00"); d.setDate(d.getDate() - n); return d.toISOString().slice(0, 10); };
+
+    location.hash = "";
+    await until(() => /still needs sorting/.test(view()));
+    ok(!$("#tabs").hidden && /Intake/.test($("#tabs").textContent) && /People/.test($("#tabs").textContent), "staff get tabs, admins with People");
+    ok(/≈113 lb of food that came in still needs sorting/.test(view()) && $("#tabs .nb").textContent === "2", "home and the Intake tab show food waiting to sort");
+
+    location.hash = "#intake";
+    await until(() => /Who's it from/.test(view()));
+    const recent = [...document.querySelectorAll("#donorHits [data-pick]")].map(b => b.textContent);
+    ok(recent.join() === "Mark,Northside Market,Hill City Bakery", "recent donors show first, newest first, archived ones left out");
+    ok($("#startIntake").disabled, "Start waits for a donor");
+    await typeIn("#donorQ", "east");
+    ok(/Eastgate Church/.test($("#donorHits").textContent) && /archived/.test($("#donorHits").textContent), "typing finds archived donors too, marked archived");
+    await typeIn("#donorQ", "Dollar Depot");
+    ok(/Add “Dollar Depot” as a new donor/.test($("#donorHits").textContent), "a name nobody has offers a new donor");
+    await click("[data-newdonor]");
+    ok(/New donor/.test(sheet()) && $("#dOrg").value === "Dollar Depot", "the new donor sheet starts with what was typed");
+    $("#dOrg").value = " ";
+    await click("#saveDonor");
+    ok(/business or nonprofit name/.test(toastText()) && !last(c => c.table === "donors" && c.insert), "a new donor needs the business name");
+    $("#dOrg").value = " Dollar Depot ";
+    await click('#kindChips [data-v="Grocery store"]');
+    $("#dContact").value = "Sam Ortiz ";
+    await click("#saveDonor");
+    await until(() => !sheet());
+    const dIns = last(c => c.table === "donors" && c.insert)?.insert;
+    ok(dIns?.org === "Dollar Depot" && dIns.kind === "Grocery store" && dIns.contact === "Sam Ortiz" && dIns.address === null, "saving a donor sends the record trimmed, blanks left empty");
+    const dd = FAKE.donors.find(d => d.org === "Dollar Depot")?.id;
+    ok($("#donorQ").value === "Dollar Depot" && !$("#startIntake").disabled, "the new donor is picked");
+    ok($("#intakeDate").value === todayIso() && $("#intakeDate").max === todayIso(), "the date starts today and can't go past it");
+
+    await click("#startIntake");
+    ok(/Dollar Depot/.test($("#changeDonor")?.textContent) && kept()?.donor === dd, "Start opens the intake, kept on the phone");
+    ok(/Common items/.test(view()) && !/Usual from/.test(view()), "a new donor gets common items, not usual ones");
+
+    await click("[data-addline]");
+    ok(/Add a line/.test(sheet()) && $("#howSeg .on").dataset.v === "weigh", "＋ No barcode opens a line, weighed by default");
+    await typeIn("#itm", "cabbage");
+    await typeIn("#itm", "cabbage", "change");
+    ok($("#catChips .on")?.dataset.v === "produce" && $("#itm").value === "Cabbage", "a known item fills in its name and kind");
+    ok($("#addLine").disabled, "Add waits for a weight");
+    await typeIn("#lbIn", "40.5");
+    ok($("#addLine").textContent.trim() === "Add 40.5 lb" && !$("#addLine").disabled, "the button shows the pounds");
+    await click("#addLine");
+    ok(!sheet() && /40\.5 lb cabbage/.test(view()) && /Produce · weighed/.test(view()), "a weighed line lands in the list");
+
+    await click("[data-addline]");
+    await click('#howSeg [data-v="count"]');
+    await typeIn("#itm", "Dog food");
+    await typeIn("#itm", "Dog food", "change");
+    await click('#catChips [data-v="other"]');
+    await typeIn("#qty", "3", "change");
+    await typeIn("#perIn", "15");
+    ok($("#addLine").disabled, "Other needs its kind typed");
+    await typeIn("#otherIn", "pet food");
+    ok(!$("#addLine").disabled && /≈45 lb/.test($("#addLine").textContent), "a counted line is count × weight");
+    await click("#addLine");
+    ok(/pet food · counted · 15 lb each · ≈45 lb/.test(view()), "and lands with its typed kind");
+
+    await click('[data-usual="Bagels"]');
+    ok($("#itm").value === "Bagels" && $("#catChips .on")?.dataset.v === "bakery", "a common item chip fills in the line");
+    await click('#howSeg [data-v="count"]');
+    ok($("#unitSel").value === "pkg" && $("#perIn").value === "1.25", "with its usual container and weight");
+    await typeIn("#qty", "20", "change");
+    await click("#addLine");
+
+    await click("[data-scan]");
+    ok(/Scan barcodes/.test(sheet()) && document.activeElement === $("#upcIn"), "Scan barcodes opens with the barcode box ready");
+    await typeIn("#scanQty", "12");
+    $("#upcIn").value = "0757528007544";
+    await enter("#upcIn");
+    ok(/Added 12 × Takis Fuego/.test(sheet()) && /12 packs takis/.test(view()), "a known barcode adds the count right away");
+    ok($("#scanQty").value === "1" && document.activeElement === $("#upcIn"), "the count resets and the box is ready for the next scan");
+    $("#upcIn").value = "0041220576463";
+    await enter("#upcIn");
+    await until(() => /Open Food Facts says/.test(sheet()));
+    ok(/New barcode 0041220576463/.test(sheet()) && $("#itm").value === "Creamy peanut butter" && $("#perIn").value === "1",
+      "a new barcode asks once, filled in from Open Food Facts");
+    ok($("#saveUpc").disabled, "it still needs a kind");
+    await click('#catChips [data-v="grocery"]');
+    await click("#saveUpc");
+    await until(() => /Added 1 × Store Brand/.test(sheet()));
+    const pIns = last(c => c.table === "products" && c.insert)?.insert;
+    ok(pIns?.upc === "0041220576463" && pIns.kind === "grocery" && pIns.lb_per === 1 && pIns.unit === "each", "Save remembers the barcode");
+    ok(/1 creamy peanut butter/.test(view()), "and adds it");
+    $("#upcIn").value = "12ab";
+    await enter("#upcIn");
+    ok(/doesn't look right/.test(toastText()), "a barcode with too few digits is caught");
+    closeSheet();
+
+    await click('[data-del="1"]');
+    ok(!/dog food/.test(view()) && kept().lines.length === 4, "× takes a line off");
+
+    draft = null;
+    await boot();
+    await until(() => /cabbage/.test(view()));
+    ok(/40\.5 lb cabbage/.test(view()) && /Dollar Depot/.test(view()), "a closed app comes back to the intake in progress");
+
+    await click("#changeDonor");
+    ok(/Change who or when/.test(view()) && $("#donorQ").value === "Dollar Depot", "the donor and date can change mid-intake");
+    await typeIn("#intakeDate", ago(3), "change");
+    await click("#startIntake");
+    ok($("#changeDonor") && kept().date === ago(3) && kept().lines.length === 4, "Back to the items keeps the lines, with the new date");
+
+    await click("#cancelIntake");
+    ok(/Throw out this intake/.test(sheet()) && /4 lines/.test(sheet()), "Cancel asks before throwing lines out");
+    await click("#keepGoing");
+    ok(/cabbage/.test(view()) && kept(), "Keep logging keeps them");
+
+    FAKE.offline = true;
+    await click("#finishIntake");
+    ok(/kept on this phone/.test(toastText()) && kept()?.lines.length === 4 && !$("#finishIntake").disabled, "no signal keeps the intake to try again");
+    FAKE.offline = false;
+    await click("#finishIntake");
+    await until(() => /Sort it/.test(view()));
+    const si = last(c => c.rpc === "save_intake")?.args;
+    ok(si?.p_donor === dd && si.p_date === ago(3) && si.p_lines.length === 4, "Finish saves the intake with its donor and date");
+    const sent = Object.fromEntries(si.p_lines.map(l => [l.item, l]));
+    ok(sent.Cabbage.how === "weigh" && sent.Cabbage.unit === "lb" && sent.Cabbage.lb_per === 1 && sent.Cabbage.qty === 40.5, "a weighed line goes in pounds");
+    ok(sent.Bagels.how === "count" && sent.Bagels.unit === "pkg" && sent.Bagels.qty === 20 && sent.Bagels.lb_per === 1.25, "a counted line goes as count and weight");
+    ok(sent.Takis.how === "scan" && sent.Takis.upc === "0757528007544" && sent.Takis.qty === 12, "a scanned line keeps its barcode");
+    ok(!kept() && /Now sort it/.test(toastText()), "a saved intake leaves the phone");
+
+    // ── sort ──
+
+    await until(() => $("#tabs .nb").textContent === "6");
+    ok($("#tabs .nb").textContent === "6" && /To sort6/.test($("#toSort").textContent), "the new lines wait to sort, and the counts say so");
+    const lineId = item => FAKE.lines.find(l => l.item === item && l.how !== "sheet").id;
+    await click(`[data-sort="${lineId("Cabbage")}"]`);
+    ok(/Cabbage/.test(sheet()) && /40\.5 lb left/.test(sheet()), "a line opens to sort");
+    ok($("#spotSel").value === FAKE.S.f2, "produce starts at the store spot for produce");
+    await typeIn("#partIn", "25");
+    await click("#putBtn");
+    await until(() => /15\.5 lb left/.test(sheet()));
+    const sp = last(c => c.rpc === "sort_part")?.args;
+    ok(sp?.p_line === lineId("Cabbage") && sp.p_to === "spot" && sp.p_to_id === FAKE.S.f2 && sp.p_amt === 25, "Put it there sorts that part to the spot");
+    ok(/Store fridge 2/.test(sheet()), "the sheet lists the part");
+
+    await click('#destSeg [data-v="box"]');
+    await until(() => $("#frSel"));
+    const opts = [...$("#frSel").options].map(o => o.textContent);
+    ok(/^Eastlake Fridge · 2 East St · empty/.test(opts[0]) && !opts.some(o => /Riverside/.test(o)), "fridges list emptiest first, without boxes out for delivery");
+    ok(/Old Town Fridge · 5 Old Rd · not checked lately/.test(opts[1]), "an old map status counts as not checked lately");
+    ok(last(c => c.map)?.headers.apikey === "map-key", "the fridge list is read with the map's public key");
+    await click("#restBtn");
+    ok($("#partIn").value === "15.5", "All the rest fills in what's left");
+    await click("#putBtn");
+    await until(() => /All sorted/.test(sheet()));
+    const sb2 = last(c => c.rpc === "sort_part")?.args;
+    ok(sb2?.p_to === "box" && sb2.p_to_id === FAKE.M.east && sb2.p_name === "Eastlake Fridge" && sb2.p_addr === "2 East St", "a box part carries the fridge's name and address");
+    ok(/Eastlake Fridge box/.test(sheet()) && /Store fridge 2/.test(sheet()) && $("#sNext"), "an all-sorted line lists every part and offers the next line");
+
+    await click(document.querySelector("[data-undo]"));
+    await until(() => /25 lb left/.test(sheet()));
+    ok(last(c => c.rpc === "undo_part") && !/Store fridge 2/.test(sheet()), "× takes a part back and the line opens up again");
+    await click('#destSeg [data-v="compost"]');
+    await typeIn("#partIn", "26");
+    ok(!$("#putBtn").disabled, "a weighed part can read a little over what's left");
+    await click("#putBtn");
+    await until(() => /All sorted/.test(sheet()));
+    const sc = last(c => c.rpc === "sort_part")?.args;
+    ok(sc?.p_to === "compost" && sc.p_to_id === null, "compost needs no place");
+    closeSheet();
+    await until(() => !document.querySelector(`[data-sort="${lineId("Cabbage")}"]`));
+    ok(!document.querySelector(`[data-sort="${lineId("Cabbage")}"]`), "a sorted line leaves the list");
+
+    await click(`[data-sort="${lineId("Bagels")}"]`);
+    ok($("#spotSel").value === FAKE.S.bread, "bread starts at the bread rack");
+    await typeIn("#partIn", "21");
+    ok($("#putBtn").disabled, "a count can't go past what came in");
+    await typeIn("#spotSel", "new", "change");
+    ok($("#newSpot") && $("#putBtn").disabled, "＋ New spot asks for a name");
+    await typeIn("#newSpot", "Back table");
+    await typeIn("#partIn", "20");
+    await click("#putBtn");
+    await until(() => /All sorted/.test(sheet()));
+    const ns = FAKE.spots.find(s => s.name === "Back table");
+    ok(ns?.kinds.join() === "bakery" && last(c => c.rpc === "sort_part")?.args.p_to_id === ns.id, "a new spot is made for that kind of food, and the part goes there");
+
+    FAKE.rpcError = "That box is out for delivery.";
+    await click("#sNext");
+    await typeIn("#partIn", "1");
+    await click("#putBtn");
+    ok(/out for delivery/.test(toastText()) && !/All sorted/.test(sheet()), "a refusal from the database shows as a message");
+    closeSheet();
+
+    // ── laptop ──
+
+    const phoneWide = wide;
+    wide = () => true;
+    location.hash = "#intake";
+    await until(() => /Who's it from/.test(view()));
+    ok($(".desk-head") && /add the food on this page/.test(view()), "a laptop gets the one-page intake");
+    await click(`#donorHits [data-pick="${FAKE.D.hill}"]`);
+    ok($("#lineForm #itm") && /Usual from Hill City Bakery/.test(view()) && document.activeElement === $("#itm"), "picking a donor opens the line band, ready to type");
+    await typeIn("#itm", "Bagels", "change");
+    await typeIn("#lbIn", "12");
+    await enter("#lbIn");
+    ok(/Bagels/.test($("table.tbl")?.textContent) && document.activeElement === $("#itm") && !$("#itm").value, "Enter adds the line to the table and starts a fresh one");
+    await click("#cancelIntake");
+    await click("#throwOut");
+    ok(!kept() && /add the food on this page/.test(view()), "Throw it out clears the intake");
+    wide = phoneWide;
+
+    // ── drivers ──
+
+    await out();
+    await signInAs("andre@example.com", "drivepass");
+    ok($("#tabs").hidden && /a driver/.test(view()) && !/New intake/.test(view()), "a driver gets no tabs and no intake");
+    location.hash = "#intake";
+    await tick(150);
+    ok(/Hi, Andre/.test(view()), "a driver sent to #intake stays home");
+
     FAKE.signedOutElsewhere();
     await until(() => /Sign in/.test(view()));
     ok(/Sign in/.test(view()) && !bannerText(), "a session ended elsewhere returns to Sign in, with no banner");
