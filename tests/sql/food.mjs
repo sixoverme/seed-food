@@ -69,7 +69,7 @@ await as("authenticated", marcus);
 ok((await q(`select * from people`)).length === 4, "a volunteer sees the crew list");
 
 await as("anon");
-for (const t of ["donors", "intakes", "lines", "products", "spots", "boxes", "drops", "pickups", "events", "appointments", "stock", "visits", "to_sort"]) {
+for (const t of ["donors", "intakes", "lines", "products", "spots", "boxes", "drops", "pickups", "events", "appointments", "stock", "visits", "to_sort", "food_in", "ledger"]) {
   if (!(await denied(`select * from ${t}`))) ok(false, `anon cannot read ${t}`);
 }
 ok(true, "anon reads none of the food tables or views");
@@ -284,6 +284,31 @@ ok(Number(v?.booked) === 2 && Number(v?.done) === 1, "households served counts d
 ok(!Object.keys(v).includes("name"), "the households view carries no names");
 await as("authenticated", andre);
 ok((await q(`select * from visits`)).length === 0, "a driver reads no appointment counts");
+
+
+// ── reports ─────────────────────────────────────────────────────────────────
+
+await as("authenticated", marcus);
+const fin = Object.fromEntries((await q(`select * from food_in`)).map(r => [r.item, r]));
+const n = v => v === null ? null : Number(v);
+ok(n(fin.Apples.lb) === 42.5 && n(fin.Apples.lb_to_store) === 30 && n(fin.Apples.lb_to_compost) === 14 && n(fin.Apples.lb_left) === 0,
+  "food_in shows a line's pounds and where they went, never less than zero left");
+ok(fin.Apples.org === "Ruth's Produce Co", "food_in names the donor as it is now, after merges");
+ok(n(fin.Watermelon.lb_to_store) === 54 && n(fin.Watermelon.lb_to_boxes) === 36 && n(fin.Watermelon.lb_left) === 0,
+  "counted lines turn into pounds");
+ok(fin.Popwell.lb_to_store === null && fin.Popwell.lb_left === null && n(fin.Popwell.lb) === 1620, "spreadsheet lines carry pounds but no sorting");
+
+const led = await q(`select * from ledger`);
+const sortApple = led.find(r => r.item === "Apples" && r.from_kind === "line" && r.to_kind === "spot");
+ok(sortApple?.from_name === "Intake from Ruth's Produce Co" && sortApple.to_name === "Store fridge 2" && sortApple.by_name === "Marcus",
+  "the ledger names where food came from, where it went, and who moved it");
+const dropRow = led.find(r => r.drop_id === drop);
+ok(dropRow?.to_name === "Ascension Lutheran Church" && dropRow.drop_org === "Partner org" && dropRow.drop_status === "low" && dropRow.by_name === "Andre",
+  "drop rows carry the fridge, the driver's org, and how full it was left");
+ok(led.find(r => r.pickup_id === pk)?.to_name === "Picked up by GreenSpot", "compost pickups name who took it");
+ok(led.some(r => r.to_kind === "clients" && r.to_name === "Clients"), "food that went home with clients says so");
+await as("authenticated", andre);
+ok((await q(`select * from food_in`)).length === 0 && (await q(`select * from ledger`)).length === 0, "a driver reads no report rows");
 
 
 // ── nobody writes the ledger directly ───────────────────────────────────────

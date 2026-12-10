@@ -93,6 +93,7 @@
       { id: S.hyg, name: "Hygiene shelf", kinds: ["nonfood"], removed_at: null },
     ],
     boxes: [
+      { fridge_id: M.east, name: "Eastlake Fridge", addr: "2 East St", state: "packing", changed_at: hoursAgo(430) },
       { fridge_id: M.river, name: "Riverside Fridge", addr: "100 River St", state: "out", changed_at: hoursAgo(1) },
       { fridge_id: M.north, name: "Northside Fridge", addr: "1 North Ave", state: "ready", changed_at: hoursAgo(20) },
       { fridge_id: M.glass, name: "Glass St Pantry Box", addr: "3 Glass St", state: "packing", changed_at: hoursAgo(30) },
@@ -107,6 +108,13 @@
     ],
     drops: [],
     uploads: [],
+
+    // Households served, from the booking page. Counts only.
+
+    visits: [
+      { on_date: daysAgo(2), booked: 6, done: 5 },
+      { on_date: daysAgo(1), booked: 4, done: 4 },
+    ],
 
     // The fridge map's public tables.
 
@@ -147,10 +155,16 @@
     return row.id;
   }
 
+  // The starting stock is dated the day each intake came in.
+
+  let seeding = true;
+
   function fromLine(lineId, amt, to_kind, to_id = null) {
     const l = F.lines.find(x => x.id === lineId);
+    const on = seeding ? F.intakes.find(i => i.id === l.intake_id).on_date : today;
     return ev({ item: l.item, kind: l.kind, other_kind: l.other_kind, unit: l.unit, lb_per: l.lb_per, amt,
-      from_kind: "line", from_id: String(lineId), to_kind, to_id: to_kind === "compost" ? null : to_id, line_id: lineId });
+      from_kind: "line", from_id: String(lineId), to_kind, to_id: to_kind === "compost" ? null : to_id, line_id: lineId,
+      ...(seeding ? { on_date: on, at: `${on}T15:00:00Z` } : {}) });
   }
 
   fromLine(8, 15, "spot", S.f2);
@@ -167,6 +181,16 @@
   fromLine(2, 2, "box", M.glass);
   fromLine(2, 1, "compost");
   fromLine(10, 4, "spot", S.dry);
+
+  // One drop-off from before: a driver took 8 packs of hummus to Eastlake.
+
+  const pastDrop = uid("e0000001", 1);
+  fromLine(3, 8, "box", M.east);
+  ev({ item: "Hummus", kind: "refrig", unit: "pkg", lb_per: 0.75, amt: 8, from_kind: "box", from_id: M.east, to_kind: "fridge", to_id: M.east,
+    drop_id: pastDrop, on_date: daysAgo(18), at: hoursAgo(18 * 24), by: DRIVER });
+  F.drops.push({ id: pastDrop, fridge_id: M.east, fridge_name: "Eastlake Fridge", fridge_addr: "2 East St", on_date: daysAgo(18), at: hoursAgo(18 * 24),
+    by: DRIVER, org: "Partner org", status: "stocked", photo: `${M.east}/before.jpg`, checks: {}, note: null, lb: 6, map_posted_at: null, map_error: null });
+  seeding = false;
 
   // What's in each spot, box, and the bin: what went in minus what came out.
 
@@ -196,8 +220,50 @@
   const me = () => F.people.find(p => p.id === F.session?.user.id);
   const staff = () => !!me()?.active && me().role !== "driver";
   const member = () => !!me()?.active;
-  const FOOD = new Set(["donors", "intakes", "lines", "products", "spots", "boxes", "events", "to_sort", "stock", "pickups"]);
+  const FOOD = new Set(["donors", "intakes", "lines", "products", "spots", "boxes", "events", "to_sort", "stock", "pickups", "food_in", "ledger", "visits"]);
   const sorted = id => F.events.filter(e => e.line_id === id).reduce((a, e) => a + e.amt, 0);
+
+  // The report views.
+
+  function foodIn() {
+    return F.lines.map(l => {
+      const i = F.intakes.find(x => x.id === l.intake_id);
+      const d = F.donors.find(x => x.id === i.donor_id) ?? {};
+      const evs = F.events.filter(e => e.line_id === l.id);
+      const to = k => round3(evs.filter(e => e.to_kind === k).reduce((a, e) => a + e.amt * e.lb_per, 0));
+      const sheet = l.how === "sheet";
+      return {
+        on_date: i.on_date, intake_id: i.id, line_id: l.id, donor_id: i.donor_id,
+        org: d.org ?? null, donor_kind: d.kind ?? null, address: d.address ?? null, contact: d.contact ?? null,
+        item: l.item, kind: l.kind, other_kind: l.other_kind, how: l.how, qty: l.qty, unit: l.unit, lb_per: l.lb_per, lb: round3(l.qty * l.lb_per),
+        lb_to_store: sheet ? null : to("spot"), lb_to_boxes: sheet ? null : to("box"), lb_to_compost: sheet ? null : to("compost"),
+        lb_left: sheet ? null : round3(Math.max(0, l.qty - sorted(l.id)) * l.lb_per),
+      };
+    });
+  }
+
+  function ledgerView() {
+    const giver = d => d?.org?.trim() || d?.contact?.trim() || "no donor recorded";
+    const spot = id => F.spots.find(x => x.id === id)?.name ?? null;
+    const box = id => F.boxes.find(x => x.fridge_id === id)?.name ?? null;
+    return F.events.map(e => {
+      const l = F.lines.find(x => x.id === e.line_id);
+      const i = l && F.intakes.find(x => x.id === l.intake_id);
+      const d = i && F.donors.find(x => x.id === i.donor_id);
+      const dr = F.drops.find(x => x.id === e.drop_id);
+      const pk = F.pickups.find(x => x.id === e.pickup_id);
+      const from = { line: `Intake from ${giver(d)}`, spot: spot(e.from_id), box: box(e.from_id) && `${box(e.from_id)} box`, compost: "Compost bin", adjust: "Count fix" }[e.from_kind];
+      const to = { spot: spot(e.to_id), box: box(e.to_id) && `${box(e.to_id)} box`, compost: "Compost bin", clients: "Clients",
+        fridge: dr?.fridge_name ?? box(e.to_id), pickup: pk?.who ? `Picked up by ${pk.who}` : "Picked up", adjust: "Count fix" }[e.to_kind];
+      return {
+        id: e.id, on_date: e.on_date, at: e.at, item: e.item, kind: e.kind, other_kind: e.other_kind, unit: e.unit, amt: e.amt,
+        lb: round3(e.amt * e.lb_per), from_kind: e.from_kind, to_kind: e.to_kind, how: e.how,
+        from_name: from ?? null, to_name: to ?? null, by_name: F.people.find(x => x.id === e.by)?.name ?? null,
+        drop_id: e.drop_id, drop_at: dr?.at ?? null, fridge_id: dr?.fridge_id ?? null, fridge_addr: dr?.fridge_addr ?? null,
+        drop_org: dr?.org ?? null, drop_status: dr?.status ?? null, pickup_id: e.pickup_id,
+      };
+    });
+  }
 
   function toSort() {
     return F.lines.filter(l => l.how !== "sheet").map(l => {
@@ -223,6 +289,9 @@
       eq(c, v) { ops.where[c] = v; ops.filters.push(r => r[c] === v); return b; },
       is(c, v) { ops.filters.push(r => (r[c] ?? null) === v); return b; },
       gt(c, v) { ops.filters.push(r => r[c] > v); return b; },
+      gte(c, v) { ops.where[`${c}>=`] = v; ops.filters.push(r => r[c] >= v); return b; },
+      lte(c, v) { ops.where[`${c}<=`] = v; ops.filters.push(r => r[c] <= v); return b; },
+      range(a, z) { ops.range = [a, z]; return b; },
       order(c, o) { ops.order = [c, o?.ascending !== false]; return b; },
       limit(n) { ops.limit = n; return b; },
       update(p) { ops.update = p; return b; },
@@ -232,7 +301,7 @@
       then(res, rej) { return Promise.resolve().then(run).then(res, rej); },
     };
     function run() {
-      F.calls.push({ table, update: ops.update, insert: ops.insert, where: ops.where });
+      F.calls.push({ table, update: ops.update, insert: ops.insert, where: ops.where, range: ops.range });
       if (F.offline) return fail("TypeError: Failed to fetch");
       if (ops.update) {
         if (F.updateError) { const m = F.updateError; F.updateError = null; return fail(m); }
@@ -253,7 +322,7 @@
       }
       const who = me();
       const allowed = who?.active && (!FOOD.has(table) || staff());
-      const src = table === "to_sort" ? toSort() : table === "stock" ? stock()
+      const src = table === "to_sort" ? toSort() : table === "stock" ? stock() : table === "food_in" ? foodIn() : table === "ledger" ? ledgerView()
         : table === "drops" && who?.role === "driver" ? F.drops.filter(d => d.by === who.id) : F[table];
       let rows = allowed ? src.filter(r => ops.filters.every(f => f(r))) : [];
       if (ops.order) {
@@ -261,6 +330,7 @@
         rows = [...rows].sort((a, z) => (a[c] > z[c] ? 1 : -1) * (up ? 1 : -1));
       }
       if (ops.limit) rows = rows.slice(0, ops.limit);
+      if (ops.range) rows = rows.slice(ops.range[0], ops.range[1] + 1);
       return { data: ops.single ? rows[0] ?? null : rows.map(r => structuredClone(r)), error: null };
     }
     return b;

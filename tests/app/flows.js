@@ -559,6 +559,82 @@
     await click("#cancelDrop");
     ok(/Boxes going out/.test(view()), "Back returns to the list");
 
+    // ── reports ──
+
+    const saved = [];
+    const realSave = saveFile;
+    saveFile = (blob, name) => saved.push({ blob, name });
+    const year = todayIso().slice(0, 4);
+    location.hash = "#reports";
+    await until(() => /Rescued so far/.test(view()));
+    const fq = last(c => c.table === "food_in");
+    ok($("#rangeChips .on")?.dataset.range === "year" && fq.where["on_date>="] === `${year}-01-01` && fq.where["on_date<="] === `${year}-12-31`,
+      "Reports opens on this year");
+    await click('[data-range="all"]');
+    await until(() => /All time/.test(view()) && !/Loading/.test(view()));
+    ok(!("on_date>=" in last(c => c.table === "food_in").where), "All time reads every date");
+
+    const big = [...document.querySelectorAll(".rep-stats .big")].map(x => x.textContent);
+    const allLb = FAKE.lines.reduce((a, l) => a + l.qty * l.lb_per, 0);
+    ok(big[0] === fmt0(allLb) && big[2] === "9" && big[3] === "35" && big[4] === "34", "the totals add up: pounds in, households, composted, dropped");
+    ok(big[1] === fmt0((allLb - 34.75) / 1.2), "meals count only what wasn't composted");
+    ok(/Dollar Depot/.test(view()) && /Eastlake Fridge/.test(view()), "the charts and tables name donors and fridges");
+    await click([...document.querySelectorAll("[data-log]")].find(x => /Dollar Depot/.test(x.textContent)));
+    ok(/40\.5 lb cabbage/.test(sheet()) && /Produce · weighed/.test(sheet()), "an intake in the log opens to its lines");
+    closeSheet();
+
+    const rowsOf = id => SHEETS.find(sh => sh.id === id).rows();
+    const fin2 = rowsOf("in");
+    const cab = fin2.find(r => r[1] === "Dollar Depot" && r[5] === "Cabbage");
+    ok(cab?.[0] === ago(3) && cab[2] === "Grocery store" && cab[4] === "Sam Ortiz" && cab[7] === "scale" && cab[8] === "" && cab[10] === 40.5 && cab[11] === "weighed",
+      "Food in has the donor record and how each line was measured");
+    ok(cab[12] === 0 && cab[13] === 15.5 && cab[14] === 26 && cab[15] === 0, "and where its pounds went");
+    const beans = fin2.find(r => r[5] === "Canned beans");
+    ok(beans?.[7] === "spreadsheet" && beans[12] === "" && beans[15] === "", "spreadsheet lines leave the sorting columns blank");
+    const tk = fin2.find(r => r[1] === "Dollar Depot" && r[5] === "Takis");
+    ok(tk?.[7] === "barcode" && tk[8] === 12 && tk[9] === "packs" && tk[11] === "from barcode", "scanned lines show the count, and the pounds come from the barcode");
+    ok(rowsOf("moves").some(r => r[1] === "Cabbage" && r[3] === "Intake from Dollar Depot" && r[4] === "Eastlake Fridge box" && r[7] === 15.5 && r[8] === "Elizabeth Ward"),
+      "Where it went names every move and who made it");
+    const dr2 = rowsOf("drops");
+    ok(dr2.some(r => r[2] === "Northside Fridge" && r[4] === "Bagels" && r[9] === "Elizabeth Ward" && r[11] === "Low") && dr2.some(r => r[2] === "Eastlake Fridge" && r[10] === "Partner org"),
+      "Fridge drop-offs lists each item, who dropped it, and how full it was left");
+    ok(!dr2.some(r => r[2] === "Northside Fridge" && r[4] === "Sourdough loaves"), "food that didn't go in isn't counted as dropped");
+    const cs = rowsOf("compost");
+    ok(cs.some(r => r[1] === "Into the bin" && r[2] === "Cabbage" && r[4] === 26 && r[5] === "Intake from Dollar Depot")
+      && cs.some(r => r[1] === "Picked up" && r[4] === 31 && r[5] === "Green Loop Compost"), "Compost has food into the bin and the weighed pickups");
+    ok(rowsOf("households").slice(1).map(r => r.join("|")).join() === `${FAKE.visits[0].on_date}|6|5|1,${FAKE.visits[1].on_date}|4|4|0`,
+      "Households served is counts only");
+    const tot = rowsOf("totals");
+    ok(tot[0][0] === "Month" && Math.abs(tot.slice(1).reduce((a, r) => a + r[2], 0) - allLb) < 0.5, "Totals by month add up to the pounds in");
+
+    await click("#export");
+    ok(/Download spreadsheets/.test(sheet()) && /All time/.test(sheet()), "Download spreadsheets lists the sheets for the range");
+    await click('[data-dl="in"]');
+    ok(saved.at(-1)?.name === "seed-food-in-all-time.csv" && saved.at(-1).blob.type === "text/csv", "each sheet downloads as a CSV named for its range");
+    await click('#byGroup [data-v="week"]');
+    await click('[data-dl="totals"]');
+    ok(saved.at(-1)?.name === "seed-totals-by-week-all-time.csv" && rowsOf("totals")[0][0] === "Week of", "Totals can go by week");
+    await click('[data-dl="xlsx"]');
+    ok(saved.at(-1)?.name === "seed-food-all-time.xlsx", "the Excel file downloads");
+    const xb = xlsxBytes(SHEETS.map(sh => ({ name: sheetName(sh), rows: sh.rows() })));
+    const xt = new TextDecoder().decode(xb);
+    ok(xb[0] === 0x50 && xb[1] === 0x4b && (xt.match(/<sheet name=/g) || []).length === 7 && /Totals by week/.test(xt) && /Dollar Depot/.test(xt),
+      "it holds all seven tabs");
+    ok(csvCell("=1+1") === "'=1+1" && csvCell('a "b", c') === '"a ""b"", c"' && csvCell(-5) === "-5", "a CSV cell can't run as a formula, and keeps commas and quotes");
+    closeSheet();
+
+    PAGE = 3;
+    await setRange(quickRange("all"));
+    ok(rep.ledger.length === FAKE.events.length && rep.food.length === FAKE.lines.length && FAKE.calls.filter(c => c.table === "ledger" && c.range).length > 3,
+      "rows come in pages, and none are lost");
+    PAGE = 1000;
+    $("#rFrom").value = ago(3);
+    $("#rTo").value = ago(3);
+    $("#rTo").dispatchEvent(new Event("change"));
+    await until(() => rep.food.length && rep.food.every(r => r.on_date === ago(3)));
+    ok(rep.food.length === 4 && $("#rangeChips .on") === null, "a From and To date read just those days");
+    saveFile = realSave;
+
     // ── drivers ──
 
     await out();
@@ -568,6 +644,9 @@
     location.hash = "#intake";
     await tick(150);
     ok(/Boxes going out/.test(view()) && !/Who's it from/.test(view()), "a driver sent to #intake stays on Drop-off");
+    location.hash = "#reports";
+    await tick(150);
+    ok(/Boxes going out/.test(view()) && !/Rescued/.test(view()), "and sent to #reports too");
     FAKE.boxes.find(b => b.fridge_id === FAKE.M.glass).state = "ready";
     location.hash = "#dropoff";
     await until(() => $("#takeBoxes"));

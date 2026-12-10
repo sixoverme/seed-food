@@ -11,6 +11,7 @@ It is Seed's app, separate from the fridge map. It reads and posts to the map on
 - `vendor/supabase-2.117.2.js` is supabase-js (MIT), kept local so the app opens with no signal
 - Sort, Fridges and Drop-off read the fridge map's public fridge list with the map's own public key (in `config.js`). Nothing writes to the map.
 - Drop photos go to Seed's private `drops` storage bucket, shrunk to about 1600px first.
+- Reports read two views in `003_reports.sql`, `food_in` and `ledger`, in pages of 1000 rows. The Excel file is built in the browser with no library.
 - A barcode Seed hasn't logged is looked up on Open Food Facts. Only the barcode is sent.
 
 ## Screens built
@@ -22,8 +23,9 @@ It is Seed's app, separate from the fridge map. It reads and posts to the map on
 | Sort | Each new line splits into parts: a store spot, a fridge box, or compost. Undo per part. |
 | Fridges | Each fridge's box: fix amounts, move food out, add from the store, mark ready. Close out the compost bin. |
 | Drop-off | Take ready boxes, pick the stop, uncheck what didn't go in, run the maintenance checks, photo, how full, close. Drivers see only this. |
+| Reports | Totals and charts for a date range. Six grant spreadsheets as CSV, or all of them as tabs in one Excel file. |
 
-Store, Reports, Today and Donors are still in `mockups/index.html`.
+Store, Today and Donors are still in `mockups/index.html`.
 
 The app never writes to the fridge map. A closed drop is saved in Seed's database with `map_posted_at` empty.
 

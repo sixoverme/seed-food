@@ -61,5 +61,7 @@
     Object.assign(trip, { step: 2, name: "Riverside Fridge", kept: goingBox(FAKE.M.river).lines, lb: boxLb(goingBox(FAKE.M.river).lines) });
     drawDrop(true);
   }
+  if (shot === "reports" || shot === "export") { R = quickRange("all"); await to("#reports"); await tick(300); }
+  if (shot === "export") $("#export").click();
   if (shot === "driver") { FAKE.session = { user: { id: FAKE.DRIVER } }; history.replaceState(null, "", `/?shot=${shot}`); await boot(); await tick(300); }
 })();
