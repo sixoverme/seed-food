@@ -148,7 +148,7 @@ a.card { display: block; text-decoration: none; color: inherit; }
 /* ── food screens, carried over from mockups/index.html ── */
 
 a.btn { text-decoration: none; }
-.note a, .sheet a:not(.btn) { color: var(--green); font-weight: 700; }
+.note a, .sub a, .sheet a:not(.btn) { color: var(--green); font-weight: 700; }
 button.pill { border: 0; font-family: inherit; }
 .formhead { font-size: 19px; }
 select.t {
@@ -213,6 +213,8 @@ table.tbl tr.hit:hover td { background: var(--bg); }
 input.qin { width: 76px; min-height: 44px; text-align: center; font-weight: 700; padding: 0 6px; }
 .unit { min-width: 44px; }
 .card.bin { border-left: 4px solid var(--clay); }
+.lowdot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--gold); margin: 0 7px 1px 0; vertical-align: middle; }
+.sub .lowdot { margin-left: 2px; margin-right: 4px; }
 a.card .pill + .chev { margin-left: 4px; }
 table.tbl tr.sel td { background: var(--green-soft); }
 input.tick { width: 22px; height: 22px; flex: none; accent-color: var(--green); }

@@ -70,6 +70,7 @@
     // Older lines came from the spreadsheet. The last intake is half sorted.
 
     lines: [
+      { id: 11, intake_id: "i3", item: "Takis", kind: "grocery", other_kind: null, how: "sheet", qty: 10, unit: "pkg", lb_per: 0.62, upc: null },
       { id: 10, intake_id: "i0", item: "Canned beans", kind: "grocery", other_kind: null, how: "sheet", qty: 4, unit: "case", lb_per: 25, upc: null },
       { id: 1, intake_id: "i1", item: "Cabbage", kind: "produce", other_kind: null, how: "sheet", qty: 56, unit: "head", lb_per: 2.5, upc: null },
       { id: 2, intake_id: "i1", item: "Salad mix", kind: "produce", other_kind: null, how: "sheet", qty: 6, unit: "cbag", lb_per: 5, upc: null },
@@ -86,11 +87,11 @@
       { upc: "0012000001291", item: "Aquafina", kind: "grocery", other_kind: null, unit: "case", lb_per: 26, found: "Aquafina water, 24 x 16.9 oz" },
     ],
     spots: [
-      { id: S.f1, name: "Store fridge 1", kinds: ["refrig", "meat", "frozen"], removed_at: null },
-      { id: S.f2, name: "Store fridge 2", kinds: ["produce"], removed_at: null },
-      { id: S.bread, name: "Bread rack", kinds: ["bakery"], removed_at: null },
-      { id: S.dry, name: "Dry goods shelf", kinds: ["grocery"], removed_at: null },
-      { id: S.hyg, name: "Hygiene shelf", kinds: ["nonfood"], removed_at: null },
+      { id: S.f1, name: "Store fridge 1", kinds: ["refrig", "meat", "frozen"], counted_at: hoursAgo(26), removed_at: null },
+      { id: S.f2, name: "Store fridge 2", kinds: ["produce"], counted_at: hoursAgo(26), removed_at: null },
+      { id: S.bread, name: "Bread rack", kinds: ["bakery"], counted_at: hoursAgo(96), removed_at: null },
+      { id: S.dry, name: "Dry goods shelf", kinds: ["grocery"], counted_at: null, removed_at: null },
+      { id: S.hyg, name: "Hygiene shelf", kinds: ["nonfood"], counted_at: null, removed_at: null },
     ],
     boxes: [
       { fridge_id: M.east, name: "Eastlake Fridge", addr: "2 East St", state: "packing", changed_at: hoursAgo(430) },
@@ -181,6 +182,7 @@
   fromLine(2, 2, "box", M.glass);
   fromLine(2, 1, "compost");
   fromLine(10, 4, "spot", S.dry);
+  fromLine(11, 10, "spot", S.dry);
 
   // One drop-off from before: a driver took 8 packs of hummus to Eastlake.
 
@@ -305,6 +307,10 @@
       if (F.offline) return fail("TypeError: Failed to fetch");
       if (ops.update) {
         if (F.updateError) { const m = F.updateError; F.updateError = null; return fail(m); }
+        if (FOOD.has(table) && !staff()) return fail(`permission denied for table ${table}`);
+        if (table === "spots" && ops.update.removed_at && stock().some(r => r.place === "spot" && r.place_id === ops.where.id)) {
+          return fail("Move everything out before you remove it.");
+        }
         F[table].filter(r => ops.filters.every(f => f(r))).forEach(r => Object.assign(r, ops.update));
         return { data: null, error: null };
       }
@@ -316,7 +322,7 @@
         const row = { ...ops.insert };
         if (table !== "products") row.id = crypto.randomUUID();
         if (table === "donors") { row.aka ??= []; row.archived_at ??= null; }
-        if (table === "spots") { row.kinds ??= []; row.removed_at ??= null; }
+        if (table === "spots") { row.kinds ??= []; row.counted_at ??= null; row.removed_at ??= null; }
         F[table].push(row);
         return { data: ops.single ? { ...row } : null, error: null };
       }
@@ -436,6 +442,7 @@
     if (!staff()) return fail("Only Seed's crew can count.");
     if (!["spot", "box"].includes(p_place)) return fail("Count a spot or a box.");
     if (p_place === "box" && boxShut(p_id)) return fail("That box is out for delivery.");
+    if (p_place === "spot" && !F.spots.some(x => x.id === p_id && !x.removed_at)) return fail("That spot is gone.");
     for (const c of p_counts) {
       if (!(c.amt >= 0)) return fail("Counts can't be below zero.");
       const h = held(p_place, p_id, c.item, c.unit);
@@ -446,6 +453,16 @@
       if (d > 0) ev({ ...base, amt: d, from_kind: "adjust", to_kind: p_place, to_id: p_id });
     }
     if (p_place === "box") settleBox(p_id);
+    else F.spots.find(x => x.id === p_id).counted_at = new Date().toISOString();
+    return { data: null, error: null };
+  }
+
+  function scanOut({ p_spot, p_item, p_unit, p_amt = 1 }) {
+    if (!staff()) return fail("Only Seed's crew can scan out.");
+    const h = held("spot", p_spot, p_item, p_unit);
+    if (!h || h.amt < p_amt) return fail("The count says that spot has none left.");
+    ev({ item: h.item, kind: h.kind, other_kind: h.other_kind, unit: p_unit, lb_per: round3(h.lb / h.amt), amt: p_amt,
+      from_kind: "spot", from_id: p_spot, to_kind: "clients", how: "scan" });
     return { data: null, error: null };
   }
 
@@ -525,6 +542,7 @@
     if (fn === "undo_part") return undoPart(args);
     if (fn === "move_food") return moveFood(args);
     if (fn === "save_count") return saveCount(args);
+    if (fn === "scan_out") return scanOut(args);
     if (fn === "set_box") return setBox(args);
     if (fn === "boxes_going") return boxesGoing();
     if (fn === "close_drop") return closeDrop(args);

@@ -635,6 +635,89 @@
     ok(rep.food.length === 4 && $("#rangeChips .on") === null, "a From and To date read just those days");
     saveFile = realSave;
 
+    // ── store ──
+
+    location.hash = "#store";
+    await until(() => /Our store/.test(view()) && /Store fridge 2/.test(view()));
+    const spotCard = name => [...document.querySelectorAll("#view a.card")].find(a => a.textContent.includes(name));
+    ok(/counted /.test(spotCard("Store fridge 2").textContent) && /not counted yet/.test(spotCard("Dry goods shelf").textContent), "each spot says when it was last counted");
+    ok(spotCard("Dry goods shelf").querySelector(".lowdot") && /Canned beans/.test(spotCard("Dry goods shelf").textContent), "a gold dot marks food running low");
+
+    location.hash = `#spot-${FAKE.S.f2}`;
+    await until(() => /Save count/.test(view()));
+    ok(/Produce · counted/.test(view()) && qty(0)?.value === "15" && qty(1)?.value === "14", "a spot lists what's there in boxes you can type in");
+    await typeIn('[data-i="1"]', "10");
+    await click("#saveCount");
+    await until(() => /Count saved/.test(toastText()));
+    const sc3 = last(c => c.rpc === "save_count")?.args;
+    ok(sc3?.p_place === "spot" && sc3.p_counts.length === 1 && sc3.p_counts[0].item === "Cabbage" && sc3.p_counts[0].amt === 10, "a lower count saves");
+    await until(() => /counted today/.test(view()));
+    ok(/counted today/.test(view()), "and the spot shows it was counted today");
+    await click("#saveCount");
+    await until(() => /Nothing changed/.test(toastText()));
+    ok(last(c => c.rpc === "save_count")?.args.p_counts.length === 0, "saving with nothing changed still marks the spot checked");
+
+    await click('[data-move="0"]');
+    ok(/Move apples/.test(sheet()) && /15 lb here/.test(sheet()) && /Another spot/.test(sheet()), "Move from a spot offers another spot, a fridge box, or compost");
+    ok(![...$("#spotSel").options].some(o => o.value === FAKE.S.f2), "another spot leaves out this one");
+    await click('#destSeg [data-v="compost"]');
+    await typeIn("#partIn", "5");
+    await click("#moveBtn");
+    await until(() => !sheet());
+    const mc = last(c => c.rpc === "move_food")?.args;
+    ok(mc?.p_from === "spot" && mc.p_from_id === FAKE.S.f2 && mc.p_to === "compost" && mc.p_amt === 5, "food that went bad goes to compost");
+    await until(() => qty(0)?.value === "10");
+
+    location.hash = "#store";
+    await until(() => $("#addSpot"));
+    await click("#addSpot");
+    ok($("#spSave").disabled, "a new spot needs a name");
+    await typeIn("#spName", "Freezer chest");
+    await click('#spKinds [data-v="frozen"]');
+    await click("#spSave");
+    await until(() => /Freezer chest/.test(view()) && /Nothing here/.test(view()));
+    const nsp = FAKE.spots.find(sp => sp.name === "Freezer chest");
+    ok(nsp?.kinds.join() === "frozen" && location.hash === `#spot-${nsp.id}`, "Add spot saves its name and kinds, then opens it");
+    await click("#editSpot");
+    await typeIn("#spName", "Chest freezer");
+    await click("#spSave");
+    await until(() => /Chest freezer/.test(view()));
+    ok(last(c => c.table === "spots" && c.update)?.update.name === "Chest freezer", "Edit renames a spot");
+    await click("#editSpot");
+    await click("#spDel");
+    await until(() => location.hash === "#store" && /Our store/.test(view()));
+    ok(FAKE.spots.find(sp => sp.id === nsp.id).removed_at && !/Chest freezer/.test(view()), "an empty spot can be removed");
+    location.hash = `#spot-${FAKE.S.dry}`;
+    await until(() => /Save count/.test(view()));
+    await click("#editSpot");
+    ok($("#spDel").disabled && /Move everything out/.test(sheet()), "a spot with food in it can't be removed");
+    closeSheet();
+
+    location.hash = "#store";
+    await until(() => $("#pickup"));
+    await click("#pickup");
+    ok(/Client pickup/.test(sheet()) && document.activeElement === $("#outIn"), "Client pickup opens ready for a scanner");
+    $("#outIn").value = "0757528007544";
+    await enter("#outIn");
+    await until(() => /Done · 1 item/.test(sheet()));
+    const so = last(c => c.rpc === "scan_out")?.args;
+    ok(so?.p_spot === FAKE.S.dry && so.p_item === "Takis" && so.p_unit === "pkg" && so.p_amt === 1, "a scan takes one off the shelf that holds it");
+    $("#outIn").value = "0041220576463";
+    await enter("#outIn");
+    ok(/No Creamy peanut butter on any shelf count/.test(sheet()), "food that isn't on a shelf says the next count catches it");
+    $("#outIn").value = "0000000000000";
+    await enter("#outIn");
+    ok(/hasn't logged that barcode/.test(sheet()), "a barcode Seed never logged says so");
+    await click("#doneOut");
+    ok(/1 item out/.test(toastText()) && !sheet(), "Done closes the pickup");
+
+    R = quickRange("all");
+    await loadReport();
+    const given = rowsOf("given");
+    ok(given.some(r => r[1] === "Store fridge 2" && r[2] === "Cabbage" && r[4] === 4 && r[7] === "Recount")
+      && given.some(r => r[1] === "Dry goods shelf" && r[2] === "Takis" && r[7] === "Scanned out"),
+      "Store given out shows recounts and scans");
+
     // ── drivers ──
 
     await out();
@@ -646,7 +729,10 @@
     ok(/Boxes going out/.test(view()) && !/Who's it from/.test(view()), "a driver sent to #intake stays on Drop-off");
     location.hash = "#reports";
     await tick(150);
-    ok(/Boxes going out/.test(view()) && !/Rescued/.test(view()), "and sent to #reports too");
+    ok(/Boxes going out/.test(view()), "a driver sent to #reports stays on Drop-off");
+    location.hash = `#spot-${FAKE.S.dry}`;
+    await tick(150);
+    ok(/Boxes going out/.test(view()) && !/Rescued/.test(view()) && !/Save count/.test(view()), "or to a store spot");
     FAKE.boxes.find(b => b.fridge_id === FAKE.M.glass).state = "ready";
     location.hash = "#dropoff";
     await until(() => $("#takeBoxes"));

@@ -198,7 +198,8 @@ function drawFridge(id, first) {
     $("#markReady", v)?.addEventListener("click", () => setState("ready", "Box ready for pickup"));
     $("#unready", v)?.addEventListener("click", () => setState("packing", "Box back to packing"));
     v.querySelectorAll("[data-i]").forEach(x => x.oninput = () => { typed[typedKey(id, rows[+x.dataset.i])] = x.value; });
-    v.querySelectorAll("[data-move]").forEach(x => x.onclick = () => moveSheet(id, rows[+x.dataset.move]));
+    v.querySelectorAll("[data-move]").forEach(x => x.onclick = () =>
+      moveSheet({ kind: "box", id }, rows[+x.dataset.move], () => { if (location.hash === `#fridge-${id}`) drawFridge(id); }));
     $("#addFrom", v)?.addEventListener("click", () => addFromSheet(id, name, addr));
     $("#saveBox", v)?.addEventListener("click", async e => {
       const counts = [];
@@ -219,18 +220,20 @@ function drawFridge(id, first) {
   });
 }
 
-// Takes food out of a box: back to the store, to another fridge, or to compost.
+// Takes food out of a box or a store spot: to a spot, a fridge box, or
+// compost. after() redraws the page it was opened from.
 
-function moveSheet(fid, s) {
-  const P = newDest(s.kind, { not: fid });
+function moveSheet(src, s, after) {
+  const fromBox = src.kind === "box";
+  const P = newDest(s.kind, fromBox ? { not: src.id } : { notSpot: src.id });
   const open = sheetToken();
   const have = round3(Number(s.amt));
   const fits = () => +P.amt > 0 && (s.unit === "lb" || +P.amt <= have) && destReady(P);
   const draw = (b, focus) => {
     b.innerHTML = `<h1>Move ${esc(s.item.toLowerCase())}</h1>
-      <p class="sub">${amtText(s.unit, have)} in this box</p>
+      <p class="sub">${amtText(s.unit, have)} ${fromBox ? "in this box" : "here"}</p>
       <label class="f">Where to?</label>
-      ${destPicker(P, "Another fridge")}
+      ${fromBox ? destPicker(P, "Another fridge") : destPicker(P, "Fridge box", "Another spot")}
       <label class="f" for="partIn">${s.unit === "lb" ? "Weight" : "How many"}</label>
       <div class="row">
         <input class="t" id="partIn" inputmode="decimal" placeholder="0" value="${esc(P.amt)}" style="width:130px;font-size:22px;font-weight:700;text-align:center">
@@ -251,15 +254,15 @@ function moveSheet(fid, s) {
         const { to, toId, name, addr } = await destOf(P, s.kind);
         const amt = +P.amt;
         const { error } = await sb.rpc("move_food", {
-          p_from: "box", p_from_id: fid, p_item: s.item, p_unit: s.unit,
+          p_from: src.kind, p_from_id: src.id, p_item: s.item, p_unit: s.unit,
           p_to: to, p_to_id: toId, p_amt: amt, p_name: name, p_addr: addr,
         });
         if (error) throw error;
-        delete typed[typedKey(fid, s)];
+        delete typed[typedKey(src.id, s)];
         closeSheet();
         toast(`${amtText(s.unit, amt)} ${s.item.toLowerCase()} → ${placeName({ to_kind: to, to_id: toId })}`);
         await reload(["boxes", "stock"]);
-        if (location.hash === `#fridge-${fid}`) drawFridge(fid);
+        after();
       } catch (e) {
         toast(why(e));
         if (open()) draw(b);

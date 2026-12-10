@@ -830,8 +830,8 @@ function drawSort(first) {
 
 // Seed's store spots that fit this kind of food come first.
 
-function bestSpot(kind) {
-  const live = food.spots.filter(s => !s.removed_at);
+function bestSpot(kind, not = null) {
+  const live = food.spots.filter(s => !s.removed_at && s.id !== not);
   return (live.find(s => s.kinds?.includes(kind)) ?? live[0])?.id ?? "new";
 }
 
@@ -839,22 +839,22 @@ function bestSpot(kind) {
 // ── where food goes ─────────────────────────────────────────────────────────
 
 // Sort and Move both send food to a store spot, a fridge box, or compost. P
-// holds the choice. P.not is a fridge to leave off the list, because the food
-// is already in its box.
+// holds the choice. P.not and P.notSpot leave off the box or spot the food is
+// already in.
 
 const boxOut = fid => food.boxes.some(b => b.fridge_id === fid && b.state === "out");
 const openFridges = P => (food.fridges ?? []).filter(f => !boxOut(f.id) && f.id !== P.not);
 
-function newDest(kind, extra) {
-  return { dest: "store", spot: bestSpot(kind), newSpot: "", fridge: null, not: null, error: "", amt: "", ...extra };
+function newDest(kind, extra = {}) {
+  return { dest: "store", spot: bestSpot(kind, extra.notSpot), newSpot: "", fridge: null, not: null, notSpot: null, error: "", amt: "", ...extra };
 }
 
 const destReady = P => (P.dest !== "store" || P.spot !== "new" || P.newSpot.trim())
   && (P.dest !== "box" || openFridges(P).some(f => f.id === P.fridge));
 
-function destPicker(P, boxWord = "Fridge box") {
+function destPicker(P, boxWord = "Fridge box", storeWord = "Our store") {
   return `<div class="seg dest" id="destSeg">
-      <button data-v="store" class="${P.dest === "store" ? "on" : ""}">Our store</button>
+      <button data-v="store" class="${P.dest === "store" ? "on" : ""}">${storeWord}</button>
       <button data-v="box" class="${P.dest === "box" ? "on" : ""}">${boxWord}</button>
       <button data-v="compost" class="${P.dest === "compost" ? "on" : ""}">Compost</button>
     </div>
@@ -863,7 +863,7 @@ function destPicker(P, boxWord = "Fridge box") {
 
 function destDetail(P) {
   if (P.dest === "store") {
-    const live = food.spots.filter(s => !s.removed_at);
+    const live = food.spots.filter(s => !s.removed_at && s.id !== P.notSpot);
     return `<select class="t" id="spotSel" aria-label="Which spot">${live.map(s => `<option value="${s.id}" ${s.id === P.spot ? "selected" : ""}>${esc(s.name)}</option>`).join("")}
         <option value="new" ${P.spot === "new" ? "selected" : ""}>＋ New spot…</option></select>
       ${P.spot === "new" ? `<input class="t" id="newSpot" style="margin-top:8px" maxlength="60" placeholder="name the shelf, fridge, or bin" value="${esc(P.newSpot)}" autocomplete="off">` : ""}`;

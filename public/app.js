@@ -1,7 +1,7 @@
 // Seed Theater. Signing in, join links, people, the tabs, and putting the app
 // on a phone's home screen. Intake and Sort live in intake.js, Fridges and
-// Drop-off in fridges.js, Reports in reports.js. Store, Today and Donors are
-// still in the mockup.
+// Drop-off in fridges.js, Store in store.js, Reports in reports.js. Today and
+// Donors are still in the mockup.
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -137,6 +137,8 @@ function route() {
   if (h === "#people" && state.me.role === "admin") return people();
   if (h === "#intake") return intake();
   if (h === "#sort") return sort();
+  if (h === "#store") return storePage();
+  if (h.startsWith("#spot-")) return spotPage();
   if (h === "#fridges") return fridges();
   if (h.startsWith("#fridge-")) return fridgePage();
   if (h === "#dropoff") return dropoff();
@@ -155,13 +157,15 @@ function tabs() {
   document.body.classList.toggle("nav", staff);
   if (!staff) return;
   const h = location.hash;
-  const on = h === "#sort" ? "#intake" : h.startsWith("#fridge-") ? "#fridges" : ["#intake", "#fridges", "#dropoff", "#reports", "#people"].includes(h) ? h : "#";
+  const on = h === "#sort" ? "#intake" : h.startsWith("#fridge-") ? "#fridges" : h.startsWith("#spot-") ? "#store"
+    : ["#intake", "#store", "#fridges", "#dropoff", "#reports", "#people"].includes(h) ? h : "#";
   const n = food.waiting.length;
   const tab = (href, icon, label, extra = "", cls = "") =>
     `<a href="${href}" class="${on === href ? "on" : ""} ${cls}"><span class="i" aria-hidden="true">${icon}</span>${label}${extra}</a>`;
   nav.innerHTML = `<div class="in">
     ${tab("#", "⌂\uFE0E", "Home")}
     ${tab("#intake", "＋", "Intake", `<span class="nb" aria-label="${n} to sort">${n || ""}</span>`)}
+    ${tab("#store", "▦", "Store")}
     ${tab("#fridges", "▣", "Fridges")}
     ${tab("#dropoff", "➜", "Drop-off")}
     ${tab("#reports", "▤", "Reports")}
@@ -315,7 +319,7 @@ async function home() {
       <div class="nm">People</div>
       <div class="small muted">Invite volunteers and admins. Send someone a new sign-in link.</div>
     </a>` : ""}
-    <div class="note narrow">The store, donors, and today's appointments move in from the mockup next.</div>`;
+    <div class="note narrow">Donors and today's appointments move in from the mockup next.</div>`;
   show(html());
   try { await loadFood(["waiting"]); } catch { return; }
   if (state.me && (location.hash === "" || location.hash === "#")) paint(html());
@@ -552,6 +556,7 @@ matchMedia("(min-width: 900px)").addEventListener("change", () => {
   if (location.hash === "#sort") drawSort();
   if (location.hash === "#dropoff" || state.me.role === "driver") drawDrop();
   if (location.hash === "#reports") drawReports();
+  if (location.hash === "#store") drawStore();
 });
 
 // A session can end elsewhere, e.g. a new sign-in link on another phone.

@@ -23,9 +23,10 @@ It is Seed's app, separate from the fridge map. It reads and posts to the map on
 | Sort | Each new line splits into parts: a store spot, a fridge box, or compost. Undo per part. |
 | Fridges | Each fridge's box: fix amounts, move food out, add from the store, mark ready. Close out the compost bin. |
 | Drop-off | Take ready boxes, pick the stop, uncheck what didn't go in, run the maintenance checks, photo, how full, close. Drivers see only this. |
+| Store | Seed's shelves, fridges, and bins. Recount a spot (a lower count means clients took it), move food, add or remove spots, scan out a client pickup. |
 | Reports | Totals and charts for a date range. Six grant spreadsheets as CSV, or all of them as tabs in one Excel file. |
 
-Store, Today and Donors are still in `mockups/index.html`.
+Today and Donors are still in `mockups/index.html`. Printed QR labels for spots and boxes wait for camera scanning.
 
 The app never writes to the fridge map. A closed drop is saved in Seed's database with `map_posted_at` empty.
 
