@@ -29,12 +29,44 @@ const stockAt = (place, id) => food.stock
 const stockLb = rows => rows.reduce((a, s) => a + Number(s.lb), 0);
 const stockText = s => `${amtText(s.unit, Number(s.amt))} ${s.item.toLowerCase()}`;
 const stockRows = rows => rows.map(s => `<div class="row between small" style="padding:2px 0">
-  <span>${esc(stockText(s))}</span><span class="muted">≈${fmt(s.lb)} lb</span></div>`).join("");
+  <span>${esc(stockText(s))}</span><span class="muted">${lbOne(s)}</span></div>`).join("");
 
 // Amounts typed into a box but not saved yet, so a redraw keeps them.
 
 let typed = {};
 const typedKey = (id, s) => `${id}|${s.key}|${s.unit}`;
+
+// The amount box on a store spot or fridge box row. Weighed food takes any
+// weight unit, and typed holds its W. Counted food holds the text.
+
+function qtyBox(id, s, i) {
+  const t = typed[typedKey(id, s)];
+  const had = String(round3(Number(s.amt)));
+  if (s.unit === "lb") return weightBox(`q${i}`, t ?? { ...newW(), a: had }, `data-i="${i}" aria-label="How much ${esc(s.item)}"`);
+  return `<input class="t qin" data-i="${i}" inputmode="decimal" value="${esc(t ?? had)}" aria-label="How many ${esc(s.item)}">
+        <span class="small muted unit">${s.unit === "each" ? "" : esc(unitWord(s.unit, 2))}</span>`;
+}
+
+function bindQty(v, id, rows, redraw) {
+  rows.forEach((s, i) => {
+    const el = $(`[data-i="${i}"]`, v);
+    if (!el) return;
+    const k = typedKey(id, s);
+    if (s.unit !== "lb") { el.oninput = () => { typed[k] = el.value; }; return; }
+    const W = typed[k] ?? { ...newW(), a: el.value };
+    bindWeight(v, `q${i}`, W, { input: () => { typed[k] = W; }, redraw: () => { typed[k] = W; redraw(); } });
+  });
+}
+
+// null = nothing typed, NaN = not a number. A weight only shown in another
+// unit still counts as unchanged.
+
+function typedAmt(id, s) {
+  const t = typed[typedKey(id, s)];
+  if (t === undefined) return null;
+  if (s.unit !== "lb") return t.trim() === "" ? NaN : Number(t.trim());
+  return !t.typed ? null : blankW(t) ? NaN : toLb(t);
+}
 
 let trip = null;
 let dropPick = null;
@@ -74,13 +106,13 @@ function drawFridges(first) {
           ${f ? `<div class="small muted">${mapLine(f)}</div>` : ""}</div>
           <span class="pill ${st[1]}">${st[0]}</span><span class="chev">›</span></div>
         <div style="margin:8px 0">${stockRows(rows)}</div>
-        <b>≈${fmt(stockLb(rows))} lb</b></a>`;
+        <b>${lbNote(rows)}</b></a>`;
     }).join("") || `<div class="card empty">No boxes packed. Sort new food to a fridge box, or pack one here.</div>`}
     <div class="card bin">
       <div class="row between"><div class="grow"><b>Compost bin</b><div class="small muted">Staff only · never goes to the map</div></div>
         <span class="pill p-gray">${bin.length ? "waiting" : "empty"}</span></div>
       <div style="margin:8px 0">${bin.length ? stockRows(bin) : `<div class="small muted">Nothing waiting.</div>`}</div>
-      <div class="row between"><b>≈${fmt(stockLb(bin))} lb</b>
+      <div class="row between"><b>${lbNote(bin)}</b>
         <button class="btn slim fit" id="pickedUp" ${bin.length ? "" : "disabled"}>Picked up</button></div>
       ${last ? `<p class="small muted" style="margin:8px 0 0">Last pickup ${fmtDate(last.on_date)} · ${fmt(last.lb)} lb${last.who ? ` · ${esc(last.who)}` : ""}</p>` : ""}
     </div></div>`, v => {
@@ -111,21 +143,28 @@ async function packSheet() {
 }
 
 function compostSheet() {
-  const est = stockLb(stockAt("compost", null));
+  const bin = stockAt("compost", null);
+  const est = stockLb(bin);
+  const W = newW(est);
   const past = [...new Set(food.pickups.map(p => p.who).filter(Boolean))];
   openSheet(`<h1>Compost picked up</h1>
     <p class="sub">Logs it for the landfill numbers. Nothing goes to the map.</p>
     <label class="f" for="cLb">Weight</label>
-    <div class="row"><input class="t" id="cLb" inputmode="decimal" value="${Math.round(est * 10) / 10}" style="width:130px;font-size:22px;font-weight:700;text-align:center"><b>lb</b>
-      <span class="small muted grow">≈${fmt(est)} estimated. Weigh it if you can.</span></div>
+    <div class="row" id="cWt"></div>
+    <p class="small muted" style="margin:6px 2px 0">${est ? `${lbNote(bin)}, estimated. Weigh it if you can.` : "Nothing in the bin has a weight yet, so weigh it."}</p>
     <label class="f" for="cWho">Who picked it up <span class="muted">(optional)</span></label>
     <input class="t" id="cWho" list="cWhoList" maxlength="80" autocomplete="off" placeholder="compost partner" value="${esc(past[0] ?? "")}">
     <datalist id="cWhoList">${past.map(p => `<option value="${esc(p)}">`).join("")}</datalist>
     <div style="margin-top:16px"><button class="btn" id="cGo">Close out compost</button></div>`, s => {
+    W.a = est ? String(Math.round(est * 10) / 10) : "";
+    const drawW = () => {
+      $("#cWt", s).innerHTML = weightBox("cLb", W);
+      bindWeight(s, "cLb", W, { redraw: drawW });
+    };
+    drawW();
     $("#cGo", s).onclick = async () => {
-      const raw = $("#cLb", s).value.trim();
-      const lb = raw === "" ? null : Number(raw);
-      if (lb !== null && !(lb >= 0)) return toast("Type the weight in pounds.");
+      const lb = blankW(W) ? null : toLb(W);
+      if (lb === null ? !est : !(lb >= 0)) return toast("Type what the bin weighs.");
       busy($("#cGo", s), "Saving…");
       const { error } = await sb.rpc("compost_pickup", { p_lb: lb, p_who: $("#cWho", s).value.trim() || null });
       if (error) { unbusy($("#cGo", s), "Close out compost"); return toast(why(error)); }
@@ -168,16 +207,15 @@ function drawFridge(id, first) {
     <h1>${esc(name)}</h1>
     <p class="sub">${esc(addr)}${f ? ` · ${mapLine(f)}` : ""}</p>
     <div class="row between narrow" style="margin:0 0 10px">
-      <div class="row" style="gap:8px"><b>Box</b><span class="pill ${st[1]}">${st[0]}</span><span class="muted">≈${fmt(stockLb(rows))} lb</span></div>
+      <div class="row" style="gap:8px"><b>Box</b><span class="pill ${st[1]}">${st[0]}</span><span class="muted">${lbNote(rows)}</span></div>
       ${state === "packing" ? `<button class="btn slim fit" id="markReady" ${rows.length ? "" : "disabled"}>Mark ready</button>`
         : state === "ready" ? `<button class="btn alt slim fit" id="unready">Back to packing</button>` : ""}
     </div>
     ${state === "out" ? `<div class="card narrow">${stockRows(rows)}</div>
       <p class="small muted narrow" style="margin:8px 2px">Out with a driver. It opens back up when the drop-off closes.</p>` : `
     <div class="card narrow">${rows.length ? rows.map((s, i) => `
-      <div class="line">${kindDot(s)}<div class="grow nm">${esc(s.item)}</div>
-        <input class="t qin" data-i="${i}" inputmode="decimal" value="${esc(typed[typedKey(id, s)] ?? String(round3(Number(s.amt))))}" aria-label="How many ${esc(s.item)}">
-        <span class="small muted unit">${s.unit === "each" ? "" : esc(unitWord(s.unit, 2))}</span>
+      <div class="line${s.unit === "lb" ? " wide-qty" : ""}">${kindDot(s)}<div class="grow nm">${esc(s.item)}</div>
+        ${qtyBox(id, s, i)}
         <button class="btn alt slim fit" data-move="${i}">Move</button></div>`).join("")
       : `<div class="empty">Nothing packed yet. Add food from the store, or sort new food here from Intake.</div>`}</div>
     <div class="btns acts" style="margin-top:8px">
@@ -197,17 +235,16 @@ function drawFridge(id, first) {
     };
     $("#markReady", v)?.addEventListener("click", () => setState("ready", "Box ready for pickup"));
     $("#unready", v)?.addEventListener("click", () => setState("packing", "Box back to packing"));
-    v.querySelectorAll("[data-i]").forEach(x => x.oninput = () => { typed[typedKey(id, rows[+x.dataset.i])] = x.value; });
+    bindQty(v, id, rows, () => drawFridge(id));
     v.querySelectorAll("[data-move]").forEach(x => x.onclick = () =>
       moveSheet({ kind: "box", id }, rows[+x.dataset.move], () => { if (location.hash === `#fridge-${id}`) drawFridge(id); }));
     $("#addFrom", v)?.addEventListener("click", () => addFromSheet(id, name, addr));
     $("#saveBox", v)?.addEventListener("click", async e => {
       const counts = [];
       for (const s of rows) {
-        const t = typed[typedKey(id, s)];
-        if (t === undefined) continue;
-        const amt = Number(t.trim());
-        if (t.trim() === "" || !(amt >= 0)) return toast(`Type a number for ${s.item}.`);
+        const amt = typedAmt(id, s);
+        if (amt === null) continue;
+        if (!(amt >= 0)) return toast(`Type a number for ${s.item}.`);
         if (amt !== round3(Number(s.amt))) counts.push({ item: s.item, unit: s.unit, amt });
       }
       if (!counts.length) return toast("Nothing changed.");
@@ -228,31 +265,28 @@ function moveSheet(src, s, after) {
   const P = newDest(s.kind, fromBox ? { not: src.id } : { notSpot: src.id });
   const open = sheetToken();
   const have = round3(Number(s.amt));
-  const fits = () => +P.amt > 0 && (s.unit === "lb" || +P.amt <= have) && destReady(P);
+  const fits = () => partAmt(P, s.unit) > 0 && (s.unit === "lb" || +P.amt <= have) && destReady(P);
   const draw = (b, focus) => {
     b.innerHTML = `<h1>Move ${esc(s.item.toLowerCase())}</h1>
-      <p class="sub">${amtText(s.unit, have)} ${fromBox ? "in this box" : "here"}</p>
+      <p class="sub">${esc(amtText(s.unit, have))} ${fromBox ? "in this box" : "here"}</p>
       <label class="f">Where to?</label>
       ${fromBox ? destPicker(P, "Another fridge") : destPicker(P, "Fridge box", "Another spot")}
       <label class="f" for="partIn">${s.unit === "lb" ? "Weight" : "How many"}</label>
       <div class="row">
-        <input class="t" id="partIn" inputmode="decimal" placeholder="0" value="${esc(P.amt)}" style="width:130px;font-size:22px;font-weight:700;text-align:center">
-        <b>${s.unit === "lb" ? "lb" : s.unit === "each" ? "" : esc(unitWord(s.unit, 2))}</b>
+        ${partBox(P, s.unit, "partIn")}
         <button class="btn alt slim fit" id="allBtn" style="margin-left:auto">All of it</button>
       </div>
       <div style="margin-top:14px"><button class="btn" id="moveBtn" ${fits() ? "" : "disabled"}>Move it</button></div>`;
     const check = () => { $("#moveBtn", b).disabled = !fits(); };
     bindDest(b, P, f => draw(b, f), check, open);
-    const pi = $("#partIn", b);
-    pi.oninput = () => { P.amt = pi.value; check(); };
-    pi.onkeydown = e => { if (e.key === "Enter") $("#moveBtn", b).click(); };
-    $("#allBtn", b).onclick = () => { P.amt = String(have); draw(b); };
+    bindPart(b, P, s.unit, "partIn", check, () => draw(b, "#partIn"), () => $("#moveBtn", b).click());
+    $("#allBtn", b).onclick = () => { setPart(P, s.unit, have); draw(b); };
     $("#moveBtn", b).onclick = async () => {
       if (!fits()) return;
       busy($("#moveBtn", b), "Moving…");
       try {
         const { to, toId, name, addr } = await destOf(P, s.kind);
-        const amt = +P.amt;
+        const amt = partAmt(P, s.unit);
         const { error } = await sb.rpc("move_food", {
           p_from: src.kind, p_from_id: src.id, p_item: s.item, p_unit: s.unit,
           p_to: to, p_to_id: toId, p_amt: amt, p_name: name, p_addr: addr,
@@ -284,7 +318,7 @@ function addFromSheet(fid, name, addr) {
         <p class="sub">What's going in the ${esc(name)} box?</p>
         ${spots.map(sp => `<label class="f">${esc(sp.name)}</label>
           <div class="card" style="padding:0 14px;margin:0">${stockAt("spot", sp.id).map((s, i) => `
-            <div class="line hit" data-pk="${sp.id}|${i}"><div class="grow nm">${esc(s.item)}</div><span class="muted">${amtText(s.unit, Number(s.amt))}</span></div>`).join("")}</div>`).join("")
+            <div class="line hit" data-pk="${sp.id}|${i}"><div class="grow nm">${esc(s.item)}</div><span class="muted">${esc(amtText(s.unit, Number(s.amt)))}</span></div>`).join("")}</div>`).join("")
           || `<div class="empty">The store shelves are empty.</div>`}
         <div style="margin-top:14px"><button class="btn" id="pkDone">Done</button></div>`;
       b.querySelectorAll("[data-pk]").forEach(y => y.onclick = () => {
@@ -297,37 +331,34 @@ function addFromSheet(fid, name, addr) {
     }
     const { sid, s } = P.pick;
     const have = round3(Number(s.amt));
-    const fits = () => +P.amt > 0 && (s.unit === "lb" || +P.amt <= have);
+    const fits = () => partAmt(P, s.unit) > 0 && (s.unit === "lb" || +P.amt <= have);
     b.innerHTML = `<h1>${esc(s.item)}</h1>
-      <p class="sub">${esc(food.spots.find(sp => sp.id === sid)?.name ?? "")} · ${amtText(s.unit, have)} there</p>
+      <p class="sub">${esc(food.spots.find(sp => sp.id === sid)?.name ?? "")} · ${esc(amtText(s.unit, have))} there</p>
       <label class="f" for="packIn">${s.unit === "lb" ? "Weight going in" : "How many"}</label>
       <div class="row">
-        <input class="t" id="packIn" inputmode="decimal" placeholder="0" value="${esc(P.amt)}" style="width:130px;font-size:22px;font-weight:700;text-align:center">
-        <b>${s.unit === "each" ? "" : esc(unitWord(s.unit, 2))}</b>
+        ${partBox(P, s.unit, "packIn")}
         <button class="btn alt slim fit" id="allBtn" style="margin-left:auto">All of it</button>
       </div>
       <div class="btns" style="margin-top:14px"><button class="btn alt" id="pkBack">Back</button><button class="btn" id="pkPut" ${fits() ? "" : "disabled"}>Put in box</button></div>`;
-    const pi = $("#packIn", b);
-    pi.oninput = () => { P.amt = pi.value; $("#pkPut", b).disabled = !fits(); };
-    pi.onkeydown = e => { if (e.key === "Enter") $("#pkPut", b).click(); };
-    $("#allBtn", b).onclick = () => { P.amt = String(have); draw(b); };
-    $("#pkBack", b).onclick = () => { P.pick = null; P.amt = ""; draw(b); };
+    bindPart(b, P, s.unit, "packIn", () => { $("#pkPut", b).disabled = !fits(); }, () => draw(b), () => $("#pkPut", b).click());
+    $("#allBtn", b).onclick = () => { setPart(P, s.unit, have); draw(b); };
+    $("#pkBack", b).onclick = () => { Object.assign(P, { pick: null, amt: "", W: null }); draw(b); };
     $("#pkPut", b).onclick = async () => {
       if (!fits()) return;
       busy($("#pkPut", b), "Saving…");
-      const amt = +P.amt;
+      const amt = partAmt(P, s.unit);
       const { error } = await sb.rpc("move_food", {
         p_from: "spot", p_from_id: sid, p_item: s.item, p_unit: s.unit,
         p_to: "box", p_to_id: fid, p_amt: amt, p_name: name, p_addr: addr,
       });
       if (error) { toast(why(error)); return draw(b); }
       toast(`${amtText(s.unit, amt)} ${s.item.toLowerCase()} → box`);
-      Object.assign(P, { pick: null, amt: "" });
+      Object.assign(P, { pick: null, amt: "", W: null });
       await reload(["boxes", "stock"]);
       if (location.hash === `#fridge-${fid}`) drawFridge(fid);
       draw(b);
     };
-    pi.focus();
+    $("#packIn", b).focus();
   };
   openSheet("", draw);
 }
@@ -363,8 +394,8 @@ function drawDrop(first) {
 const goingPill = b => b.state === "out" ? `<span class="pill p-blue">Out</span>` : `<span class="pill p-green">Ready</span>`;
 
 function boxItems(b) {
-  return `${b.lines.map(l => `<div class="line"><div class="grow nm">${esc(stockText(l))}</div><span class="muted">≈${fmt(l.lb)} lb</span></div>`).join("")}
-    <div class="row between" style="border-top:1px solid var(--line);padding-top:10px"><b>Total</b><b>≈${fmt(boxLb(b.lines))} lb</b></div>`;
+  return `${b.lines.map(l => `<div class="line"><div class="grow nm">${esc(stockText(l))}</div><span class="muted">${lbOne(l)}</span></div>`).join("")}
+    <div class="row between" style="border-top:1px solid var(--line);padding-top:10px"><b>Total</b><b>${lbNote(b.lines)}</b></div>`;
 }
 
 // Boxes ready or out. Laptop: a table, with the picked box beside it. Phone:
@@ -383,7 +414,7 @@ function dropList() {
         <tbody>${load.map(b => { const f = fridgeOf(b.fridge_id); return `<tr class="hit ${b === pick ? "sel" : ""}" data-drop="${b.fridge_id}">
           <td><b>${esc(b.name)}</b><div class="small muted">${esc(b.addr ?? "")}</div></td>
           <td>${f ? `<span class="pill ${MAPPILL[f.map][1]}">${MAPPILL[f.map][0]}</span><div class="small muted">${agoText(f.at)}</div>` : ""}</td>
-          <td>${goingPill(b)}</td><td class="num">${fmt(boxLb(b.lines))}</td></tr>`; }).join("")}</tbody>
+          <td>${goingPill(b)}</td><td class="num">${lbNote(b.lines)}</td></tr>`; }).join("")}</tbody>
       </table></div>
       <div class="card">
         <div class="row between"><div class="grow"><b class="formhead">${esc(pick.name)}</b><div class="small muted">${esc(pick.addr ?? "")}</div>
@@ -392,7 +423,7 @@ function dropList() {
         ${boxItems(pick)}
       </div></div>`
     : load.map(b => `<div class="card hit" data-drop="${b.fridge_id}">
-      <div class="row between"><div class="grow"><b>${esc(b.name)}</b><div class="small muted">${esc(b.addr ?? "")} · ≈${fmt(boxLb(b.lines))} lb</div></div>
+      <div class="row between"><div class="grow"><b>${esc(b.name)}</b><div class="small muted">${esc(b.addr ?? "")} · ${lbNote(b.lines)}</div></div>
         ${goingPill(b)}<span class="chev">${b === pick ? "⌄" : "›"}</span></div>
       ${b === pick ? `<div style="margin-top:6px"><div class="small muted" style="margin-bottom:4px">${mapLine(fridgeOf(b.fridge_id))}</div>${boxItems(b)}</div>` : ""}
     </div>`).join("");
@@ -431,8 +462,8 @@ function dropAt() {
         <div class="row between"><b>What went in</b><span class="small muted">Uncheck anything that didn't</span></div>
         ${b.lines.map(l => `<label class="line" style="cursor:pointer">
           <input type="checkbox" class="tick" data-skip="${esc(lineKey(l))}" ${trip.skip.has(lineKey(l)) ? "" : "checked"}>
-          <div class="grow nm">${esc(stockText(l))}</div><span class="small muted">≈${fmt(l.lb)} lb</span></label>`).join("")}
-        <div class="row between" style="border-top:1px solid var(--line);padding-top:10px"><b>Total</b><b>≈${fmt(boxLb(kept))} lb</b></div>
+          <div class="grow nm">${esc(stockText(l))}</div><span class="small muted">${lbOne(l)}</span></label>`).join("")}
+        <div class="row between" style="border-top:1px solid var(--line);padding-top:10px"><b>Total</b><b>${lbNote(kept)}</b></div>
         ${trip.skip.size ? `<p class="small muted" style="margin:8px 0 0">Unchecked food stays in the box and comes back to Seed.</p>` : ""}
       </div>
       <div class="card">
@@ -460,11 +491,11 @@ function dropAt() {
 
 function dropDone() {
   const kinds = [...new Set(trip.kept.map(l => kindText(l).toLowerCase()))].join(", ");
-  const body = `Seed Theater drop · ${fmt0(trip.lb)} lb${kinds ? `: ${kinds}` : ""}`;
+  const body = `Seed Theater drop · ${trip.lb ? `${fmt0(trip.lb)} lb` : `${trip.kept.length} item${trip.kept.length === 1 ? "" : "s"}`}${kinds ? `: ${kinds}` : ""}`;
   const pin = { stocked: "var(--green)", low: "var(--gold)", empty: "var(--clay)" }[trip.status];
   const more = food.going.some(b => b.state === "out");
   return `${stepBar()}<h1>Drop closed ✓</h1>
-    <p class="sub">${esc(trip.name)} · ≈${fmt(trip.lb)} lb · saved in Seed's app</p>
+    <p class="sub">${esc(trip.name)} · ${lbNote(trip.kept)} · saved in Seed's app</p>
     <div class="drop-step"><div>
       <div class="note">Not sent to the fridge map. Posting to the map is off for now.</div>
       <h2>If posting were on, the map would show</h2>
@@ -580,7 +611,7 @@ function takeSheet() {
     b.innerHTML = `<h1>Take boxes</h1>
       <p class="sub">Tap each box as it goes in the car.</p>
       <div class="card" style="padding:4px 14px">${list.map(x => `
-        <div class="line"><div class="grow"><div class="nm">${esc(x.name)}</div><div class="small muted">≈${fmt(boxLb(x.lines))} lb</div></div>
+        <div class="line"><div class="grow"><div class="nm">${esc(x.name)}</div><div class="small muted">${lbNote(x.lines)}</div></div>
         ${x.state === "out"
           ? `<span class="pill p-blue">Taken</span>${staff ? `<button class="btn alt slim fit" data-back="${x.fridge_id}">Put back</button>` : ""}`
           : `<button class="btn slim fit" data-take="${x.fridge_id}">Take it</button>`}</div>`).join("") || `<div class="empty">No boxes are ready.</div>`}</div>

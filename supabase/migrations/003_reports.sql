@@ -4,16 +4,17 @@
 
 -- One row per intake line, with its donor and where its pounds went.
 -- Spreadsheet lines were put away before the app, so their sorting columns
--- stay empty.
+-- stay empty. A line nobody has weighed has no pounds in any column.
 
 create view food_in with (security_invoker = true) as
   select i.on_date, i.id as intake_id, l.id as line_id, i.donor_id,
          d.org, d.kind as donor_kind, d.address, d.contact,
-         l.item, l.kind, l.other_kind, l.how, l.qty, l.unit, l.lb_per,
+         l.item, l.kind, l.other_kind, l.how, l.qty, l.unit, l.per_pack,
+         l.qty * l.per_pack as pieces, l.lb_per,
          round(l.qty * l.lb_per, 3) as lb,
-         case when l.how <> 'sheet' then round(coalesce(s.spot, 0), 3) end as lb_to_store,
-         case when l.how <> 'sheet' then round(coalesce(s.box, 0), 3) end as lb_to_boxes,
-         case when l.how <> 'sheet' then round(coalesce(s.compost, 0), 3) end as lb_to_compost,
+         case when l.how <> 'sheet' and l.lb_per is not null then round(coalesce(s.spot, 0), 3) end as lb_to_store,
+         case when l.how <> 'sheet' and l.lb_per is not null then round(coalesce(s.box, 0), 3) end as lb_to_boxes,
+         case when l.how <> 'sheet' and l.lb_per is not null then round(coalesce(s.compost, 0), 3) end as lb_to_compost,
          case when l.how <> 'sheet' then round(greatest(l.qty - coalesce(s.amt, 0), 0) * l.lb_per, 3) end as lb_left
     from lines l
     join intakes i on i.id = l.intake_id

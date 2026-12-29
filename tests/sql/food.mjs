@@ -311,6 +311,47 @@ await as("authenticated", andre);
 ok((await q(`select * from food_in`)).length === 0 && (await q(`select * from ledger`)).length === 0, "a driver reads no report rows");
 
 
+// ── food nobody has weighed yet ─────────────────────────────────────────────
+
+await as("authenticated", marcus);
+await save("2026-11-06", bimbo, [
+  { item: "Dinner rolls", kind: "bakery", how: "count", qty: 8, unit: "pkg", per_pack: 24, lb_per: null },
+  { item: "Dinner rolls", kind: "bakery", how: "count", qty: 2, unit: "pkg", per_pack: 12, lb_per: null },
+  { item: "Popcorn", kind: "grocery", how: "count", qty: 3, unit: "sleeve", per_pack: null, lb_per: null },
+]);
+const roll = await q(`select * from lines where item = 'Dinner rolls' order by id`);
+ok(n(roll[0].per_pack) === 24 && roll[0].lb_per === null, "counted food saves with how many per pack and no weight");
+ok(/check/.test((await err(`select save_intake(current_date, $1, $2)`,
+  [bimbo, JSON.stringify([{ item: "Ham", kind: "meat", how: "weigh", qty: 4, unit: "lb", lb_per: null }])])) ?? ""), "weighed food still needs its pounds");
+const rolls = async () => (await q(`select * from food_in where item = 'Dinner rolls' order by line_id`));
+ok(n((await rolls())[0].pieces) === 192 && (await rolls())[0].lb === null && (await rolls())[0].lb_left === null, "food_in shows pieces, and no pounds rather than zero");
+
+const F4 = "5f0c1111-0000-4000-8000-000000000004";
+await sort(roll[0].id, "spot", bread, 3);
+await sort(roll[0].id, "compost", null, 1);
+await sort(roll[0].id, "box", F4, 4, "Glass St");
+ok((await one(`select lb from stock where place = 'spot' and key = 'dinner rolls'`)).lb === null, "its stock has a count and no pounds");
+ok(/no weight|has a weight/.test((await err(`select compost_pickup()`)) ?? ""), "a bin of unweighed food needs its pounds typed");
+await move("spot", bread, "Dinner rolls", "pkg", "box", F4, 1);
+await q(`select set_box($1, 'ready')`, [F4]);
+await q(`select set_box($1, 'out')`, [F4]);
+const drop2 = (await one(`select close_drop($1, 'stocked', $2) as id`, [F4, `${F4}/a.jpg`])).id;
+ok(n((await one(`select lb from drops where id = $1`, [drop2])).lb) === 0 && await amtAt("box", F4, "dinner rolls", "pkg") === 0, "unweighed food can be dropped off");
+
+await sort(roll[1].id, "spot", bread, 2);
+await as("authenticated", andre);
+ok(/crew/.test((await err(`select set_weight($1, 1.5)`, [roll[0].id])) ?? ""), "a driver can't add weights");
+await as("authenticated", marcus);
+ok(/what one weighs/.test((await err(`select set_weight($1, 0)`, [roll[0].id])) ?? ""), "a weight has to be more than zero");
+ok((await one(`select set_weight($1, 1.5) as c`, [roll[0].id])).c === 1, "adding a weight fills in the same item in the same pack size");
+ok(n((await rolls())[0].lb) === 12 && n((await rolls())[0].lb_to_store) === 4.5 && (await rolls())[1].lb === null, "its pounds show up, and other pack sizes wait for theirs");
+ok(n((await one(`select lb from drops where id = $1`, [drop2])).lb) === 7.5, "a drop that already happened gets its pounds");
+ok(n((await one(`select lb from stock where place = 'spot' and key = 'dinner rolls'`)).lb) === 6, "on a shelf with both, the unweighed packs borrow the known weight");
+ok(/already has/.test((await err(`select set_weight($1, 9)`, [roll[0].id])) ?? ""), "a typed weight can't be overwritten this way");
+await as("anon");
+ok(await denied(`select set_weight(1, 1)`), "anon can't add weights");
+
+
 // ── nobody writes the ledger directly ───────────────────────────────────────
 
 await as("authenticated", andre);

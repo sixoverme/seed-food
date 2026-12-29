@@ -201,9 +201,13 @@
     const add = (place, id, e, sign) => {
       const key = e.item.trim().toLowerCase();
       const k = `${place}|${id ?? ""}|${key}|${e.unit}`;
-      const r = m.get(k) ?? { place, place_id: id ?? null, key, unit: e.unit, amt: 0, lb: 0 };
+      const r = m.get(k) ?? { place, place_id: id ?? null, key, unit: e.unit, amt: 0, lb: 0, inAmt: 0, inLb: 0 };
       r.amt += sign * e.amt;
-      r.lb += sign * e.amt * e.lb_per;
+      if (!e.lb_per) r.bare = true;
+      else {
+        r.lb += sign * e.amt * e.lb_per;
+        if (sign > 0) { r.inAmt += e.amt; r.inLb += e.amt * e.lb_per; }
+      }
       Object.assign(r, { item: e.item, kind: e.kind, other_kind: e.other_kind });
       m.set(k, r);
     };
@@ -211,9 +215,11 @@
       if (PLACES.includes(e.to_kind)) add(e.to_kind, e.to_id, e, 1);
       if (PLACES.includes(e.from_kind)) add(e.from_kind, e.from_id, e, -1);
     }
-    return [...m.values()].map(r => ({ ...r, amt: round3(r.amt), lb: round3(r.lb) })).filter(r => r.amt > 0);
+    return [...m.values()].map(({ bare, inAmt, inLb, ...r }) => ({ ...r, amt: round3(r.amt),
+      lb: !bare ? round3(r.lb) : inAmt ? round3(r.amt * inLb / inAmt) : null })).filter(r => r.amt > 0);
   }
 
+  const perOf = r => r.lb === null ? null : round3(r.lb / r.amt);
   const held = (place, id, item, unit) =>
     stock().find(r => r.place === place && r.place_id === (id ?? null) && r.key === item.trim().toLowerCase() && r.unit === unit);
   F.infos[F.RELINK] = { kind: "relink", role: "volunteer", name: "Ann Bell", email: "ann@example.com" };
@@ -233,11 +239,12 @@
       const d = F.donors.find(x => x.id === i.donor_id) ?? {};
       const evs = F.events.filter(e => e.line_id === l.id);
       const to = k => round3(evs.filter(e => e.to_kind === k).reduce((a, e) => a + e.amt * e.lb_per, 0));
-      const sheet = l.how === "sheet";
+      const sheet = l.how === "sheet" || !l.lb_per;
       return {
         on_date: i.on_date, intake_id: i.id, line_id: l.id, donor_id: i.donor_id,
         org: d.org ?? null, donor_kind: d.kind ?? null, address: d.address ?? null, contact: d.contact ?? null,
-        item: l.item, kind: l.kind, other_kind: l.other_kind, how: l.how, qty: l.qty, unit: l.unit, lb_per: l.lb_per, lb: round3(l.qty * l.lb_per),
+        item: l.item, kind: l.kind, other_kind: l.other_kind, how: l.how, qty: l.qty, unit: l.unit, per_pack: l.per_pack ?? null, pieces: l.per_pack ? l.qty * l.per_pack : null,
+        lb_per: l.lb_per, lb: l.lb_per ? round3(l.qty * l.lb_per) : null,
         lb_to_store: sheet ? null : to("spot"), lb_to_boxes: sheet ? null : to("box"), lb_to_compost: sheet ? null : to("compost"),
         lb_left: sheet ? null : round3(Math.max(0, l.qty - sorted(l.id)) * l.lb_per),
       };
@@ -259,7 +266,7 @@
         fridge: dr?.fridge_name ?? box(e.to_id), pickup: pk?.who ? `Picked up by ${pk.who}` : "Picked up", adjust: "Count fix" }[e.to_kind];
       return {
         id: e.id, on_date: e.on_date, at: e.at, item: e.item, kind: e.kind, other_kind: e.other_kind, unit: e.unit, amt: e.amt,
-        lb: round3(e.amt * e.lb_per), from_kind: e.from_kind, to_kind: e.to_kind, how: e.how,
+        lb: e.lb_per ? round3(e.amt * e.lb_per) : null, from_kind: e.from_kind, to_kind: e.to_kind, how: e.how,
         from_name: from ?? null, to_name: to ?? null, by_name: F.people.find(x => x.id === e.by)?.name ?? null,
         drop_id: e.drop_id, drop_at: dr?.at ?? null, fridge_id: dr?.fridge_id ?? null, fridge_addr: dr?.fridge_addr ?? null,
         drop_org: dr?.org ?? null, drop_status: dr?.status ?? null, pickup_id: e.pickup_id,
@@ -351,7 +358,7 @@
     if (!d) return fail("Pick who it's from.");
     if (!Array.isArray(p_lines) || !p_lines.length) return fail("Add at least one line.");
     if (p_lines.some(l => !["weigh", "count", "scan"].includes(l.how))) return fail("Each line is weighed, counted, or scanned.");
-    const bad = p_lines.find(l => !l.item?.trim() || !(l.qty > 0) || !(l.lb_per > 0)
+    const bad = p_lines.find(l => !l.item?.trim() || !(l.qty > 0) || (l.lb_per != null && !(l.lb_per > 0)) || (l.per_pack != null && !(l.per_pack > 0))
       || (l.kind === "other" && !l.other_kind?.trim())
       || (l.how === "weigh" ? l.unit !== "lb" || l.lb_per !== 1 : l.unit === "lb"));
     if (bad) return fail('new row violates check constraint "lines_check"');
@@ -359,10 +366,32 @@
     F.intakes.unshift({ id, on_date: p_date, donor_id: p_donor, created_at: new Date().toISOString() });
     for (const l of p_lines) {
       F.lines.push({ id: nextId(F.lines), intake_id: id, item: l.item.trim(), kind: l.kind, other_kind: l.other_kind?.trim() || null,
-        how: l.how, qty: l.qty, unit: l.unit, lb_per: l.lb_per, upc: l.upc?.trim() || null });
+        how: l.how, qty: l.qty, unit: l.unit.trim(), per_pack: l.per_pack ?? null, lb_per: l.lb_per ?? null, upc: l.upc?.trim() || null });
     }
     d.archived_at = null;
     return { data: id, error: null };
+  }
+
+  // Fills a weight in on every unweighed line of that item in the same package,
+  // and wherever that food has gone since.
+
+  function setWeight({ p_line, p_lb_per }) {
+    if (!staff()) return fail("Only Seed's crew can add weights.");
+    if (!(p_lb_per > 0)) return fail("Type what one weighs.");
+    const l = F.lines.find(x => x.id === p_line);
+    if (!l) return fail("That line is gone.");
+    if (l.lb_per) return fail("That already has a weight.");
+    const same = x => x.item.toLowerCase() === l.item.toLowerCase() && x.unit === l.unit;
+    const hit = F.lines.filter(x => !x.lb_per && same(x) && (x.per_pack ?? null) === (l.per_pack ?? null));
+    hit.forEach(x => { x.lb_per = p_lb_per; });
+    F.events.filter(e => !e.lb_per && same(e)).forEach(e => {
+      if (!e.line_id || hit.some(x => x.id === e.line_id)) e.lb_per = p_lb_per;
+    });
+    F.drops.forEach(d => {
+      const evs = F.events.filter(e => e.drop_id === d.id);
+      if (evs.some(same)) d.lb = Math.round(evs.reduce((a, e) => a + e.amt * (e.lb_per ?? 0), 0) * 10) / 10;
+    });
+    return { data: hit.length, error: null };
   }
 
   function sortPart({ p_line, p_to, p_to_id, p_amt, p_name, p_addr }) {
@@ -431,7 +460,7 @@
     if (p_unit !== "lb" && p_amt > h.amt) return fail(`Only ${h.amt} there.`);
     const to = openPlace(p_to, p_to_id, p_name, p_addr);
     if (to.error) return fail(to.error);
-    const base = { item: h.item, kind: h.kind, other_kind: h.other_kind, unit: p_unit, lb_per: round3(h.lb / h.amt) };
+    const base = { item: h.item, kind: h.kind, other_kind: h.other_kind, unit: p_unit, lb_per: perOf(h) };
     if (p_amt > h.amt) ev({ ...base, amt: round3(p_amt - h.amt), from_kind: "adjust", to_kind: p_from, to_id: p_from_id });
     ev({ ...base, amt: p_amt, from_kind: p_from, from_id: p_from_id, to_kind: p_to, to_id: to.id });
     if (p_from === "box") settleBox(p_from_id);
@@ -448,7 +477,7 @@
       const h = held(p_place, p_id, c.item, c.unit);
       if (!h) continue;
       const d = round3(c.amt - h.amt);
-      const base = { item: h.item, kind: h.kind, other_kind: h.other_kind, unit: c.unit, lb_per: round3(h.lb / h.amt) };
+      const base = { item: h.item, kind: h.kind, other_kind: h.other_kind, unit: c.unit, lb_per: perOf(h) };
       if (d < 0) ev({ ...base, amt: -d, from_kind: p_place, from_id: p_id, to_kind: p_place === "spot" ? "clients" : "adjust", how: p_place === "spot" ? "count" : null });
       if (d > 0) ev({ ...base, amt: d, from_kind: "adjust", to_kind: p_place, to_id: p_id });
     }
@@ -461,7 +490,7 @@
     if (!staff()) return fail("Only Seed's crew can scan out.");
     const h = held("spot", p_spot, p_item, p_unit);
     if (!h || h.amt < p_amt) return fail("The count says that spot has none left.");
-    ev({ item: h.item, kind: h.kind, other_kind: h.other_kind, unit: p_unit, lb_per: round3(h.lb / h.amt), amt: p_amt,
+    ev({ item: h.item, kind: h.kind, other_kind: h.other_kind, unit: p_unit, lb_per: perOf(h), amt: p_amt,
       from_kind: "spot", from_id: p_spot, to_kind: "clients", how: "scan" });
     return { data: null, error: null };
   }
@@ -499,7 +528,7 @@
     const skip = new Set((p_skip ?? []).map(k => `${k.item.trim().toLowerCase()}|${k.unit}`));
     let lb = 0;
     for (const r of stock().filter(r => r.place === "box" && r.place_id === p_fridge && !skip.has(`${r.key}|${r.unit}`))) {
-      ev({ item: r.item, kind: r.kind, other_kind: r.other_kind, unit: r.unit, lb_per: round3(r.lb / r.amt), amt: r.amt,
+      ev({ item: r.item, kind: r.kind, other_kind: r.other_kind, unit: r.unit, lb_per: perOf(r), amt: r.amt,
         from_kind: "box", from_id: p_fridge, to_kind: "fridge", to_id: p_fridge, drop_id: id });
       lb += r.lb;
     }
@@ -515,11 +544,12 @@
     const bin = stock().filter(r => r.place === "compost");
     if (!bin.length) return fail("The compost bin is empty.");
     if (p_lb !== null && p_lb < 0) return fail("Weight can't be below zero.");
-    const est = bin.reduce((a, r) => a + r.lb, 0);
+    const est = bin.reduce((a, r) => a + (r.lb ?? 0), 0);
+    if (p_lb === null && bin.every(r => r.lb === null)) return fail("Nothing in the bin has a weight yet. Weigh it and type the pounds.");
     const id = crypto.randomUUID();
     F.pickups.unshift({ id, on_date: today, at: new Date().toISOString(), lb: Math.round((p_lb ?? est) * 10) / 10, who: p_who?.trim() || null, by: me().id });
     for (const r of bin) {
-      ev({ item: r.item, kind: r.kind, other_kind: r.other_kind, unit: r.unit, lb_per: round3(r.lb / r.amt), amt: r.amt,
+      ev({ item: r.item, kind: r.kind, other_kind: r.other_kind, unit: r.unit, lb_per: perOf(r), amt: r.amt,
         from_kind: "compost", to_kind: "pickup", pickup_id: id });
     }
     return { data: id, error: null };
@@ -538,6 +568,7 @@
     if (fn === "make_link") return invite("d".repeat(64), { person_id: args.p_person });
     if (fn === "cancel_invite") { F.invites = F.invites.filter(i => i.code !== args.p_code); return { data: null, error: null }; }
     if (fn === "save_intake") return saveIntake(args);
+    if (fn === "set_weight") return setWeight(args);
     if (fn === "sort_part") return sortPart(args);
     if (fn === "undo_part") return undoPart(args);
     if (fn === "move_food") return moveFood(args);

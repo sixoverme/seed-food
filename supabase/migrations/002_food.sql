@@ -106,6 +106,8 @@ create index intakes_donor_idx on intakes (donor_id);
 -- weigh = the whole lot on the scale, in lb. count = how many x what one weighs.
 -- scan = how many of a barcode with a known net weight. sheet = imported from
 -- the old spreadsheet, pounds estimated from the container.
+-- per_pack is how many pieces one package holds. lb_per is what one unit
+-- weighs, and stays empty on counted food until someone weighs one.
 
 create table lines (
   id          bigint generated always as identity primary key,
@@ -116,11 +118,12 @@ create table lines (
   how         text not null check (how in ('weigh', 'count', 'scan', 'sheet')),
   qty         numeric not null check (qty > 0),
   unit        text not null check (length(unit) between 1 and 20),
-  lb_per      numeric not null check (lb_per > 0),
+  per_pack    numeric check (per_pack > 0),
+  lb_per      numeric check (lb_per > 0),
   upc         text,
   note        text check (length(note) <= 120),
   check (kind <> 'other' or coalesce(trim(other_kind), '') <> ''),
-  check (case how when 'weigh' then unit = 'lb' and lb_per = 1
+  check (case how when 'weigh' then unit = 'lb' and lb_per is not distinct from 1
                   when 'sheet' then true
                   else unit <> 'lb' end)
 );
@@ -204,7 +207,8 @@ create table pickups (
 --   fridge   dropped in a fridge on a drop-off
 --   pickup   hauled off by the compost people
 --   adjust   a count that came out higher or lower than what was logged
--- lb_per is what one unit weighs, so pounds = amt x lb_per.
+-- lb_per is what one unit weighs, so pounds = amt x lb_per. It's empty for
+-- food nobody has weighed yet.
 
 create table events (
   id          bigint generated always as identity primary key,
@@ -215,7 +219,7 @@ create table events (
   kind        text not null check (is_kind(kind)),
   other_kind  text,
   unit        text not null,
-  lb_per      numeric not null check (lb_per > 0),
+  lb_per      numeric check (lb_per > 0),
   amt         numeric not null check (amt > 0),
   from_kind   text not null check (from_kind in ('line', 'spot', 'box', 'compost', 'adjust')),
   from_id     text,
@@ -252,7 +256,8 @@ create index appointments_start_idx on appointments (starts_at);
 -- ── views ────────────────────────────────────────────────────────────────────
 
 -- What is in each spot, box, and the bin right now. The same item in the same
--- unit is one row, whatever line it came from.
+-- unit is one row, whatever line it came from. If only some of it has a weight,
+-- the rest borrows that weight. If none does, lb is empty.
 
 create view stock with (security_invoker = true) as
   with flow as (
@@ -266,7 +271,9 @@ create view stock with (security_invoker = true) as
          (array_agg(kind order by at desc))[1] as kind,
          (array_agg(other_kind order by at desc))[1] as other_kind,
          round(sum(amt), 3) as amt,
-         round(sum(lb), 3) as lb
+         case when bool_and(lb is not null) then round(sum(lb), 3)
+              else round(sum(amt) * (sum(lb) filter (where amt > 0))
+                         / (sum(amt) filter (where amt > 0 and lb is not null)), 3) end as lb
     from flow
    group by place, place_id, lower(item), unit
   having round(sum(amt), 3) > 0;
@@ -276,7 +283,7 @@ create view stock with (security_invoker = true) as
 
 create view to_sort with (security_invoker = true) as
   select l.id, l.intake_id, i.on_date, i.donor_id, l.item, l.kind, l.other_kind, l.how,
-         l.qty, l.unit, l.lb_per, l.qty - coalesce(p.amt, 0) as amt_left, coalesce(p.parts, '[]') as parts
+         l.qty, l.unit, l.per_pack, l.lb_per, l.qty - coalesce(p.amt, 0) as amt_left, coalesce(p.parts, '[]') as parts
     from lines l
     join intakes i on i.id = l.intake_id
     left join lateral (
@@ -421,7 +428,7 @@ revoke execute on function held(text, text, text, text), open_place(text, text, 
 
 -- ── intake ───────────────────────────────────────────────────────────────────
 
--- p_lines: [{item, kind, other_kind, how, qty, unit, lb_per, upc, note}]
+-- p_lines: [{item, kind, other_kind, how, qty, unit, per_pack, lb_per, upc, note}]
 
 create function save_intake(p_date date, p_donor uuid, p_lines jsonb) returns uuid
   language plpgsql security definer set search_path = public as $$
@@ -437,13 +444,38 @@ begin
     raise exception 'Each line is weighed, counted, or scanned.';
   end if;
   insert into intakes (on_date, donor_id, created_by) values (p_date, p_donor, auth.uid()) returning id into v;
-  insert into lines (intake_id, item, kind, other_kind, how, qty, unit, lb_per, upc, note)
-  select v, trim(x.item), x.kind, nullif(trim(x.other_kind), ''), x.how, x.qty, x.unit, x.lb_per,
+  insert into lines (intake_id, item, kind, other_kind, how, qty, unit, per_pack, lb_per, upc, note)
+  select v, trim(x.item), x.kind, nullif(trim(x.other_kind), ''), x.how, x.qty, trim(x.unit), x.per_pack, x.lb_per,
          nullif(trim(x.upc), ''), nullif(trim(x.note), '')
     from jsonb_to_recordset(p_lines)
-      as x(item text, kind text, other_kind text, how text, qty numeric, unit text, lb_per numeric, upc text, note text);
+      as x(item text, kind text, other_kind text, how text, qty numeric, unit text, per_pack numeric, lb_per numeric, upc text, note text);
   update donors set archived_at = null where id = p_donor and archived_at is not null;
   return v;
+end $$;
+
+-- Someone weighed one. Fills the weight in on every line of that item in the
+-- same package that has none, and wherever that food has gone since. Weights
+-- already typed stay as they are. Returns how many lines it filled in.
+
+create function set_weight(p_line bigint, p_lb_per numeric) returns int
+  language plpgsql security definer set search_path = public as $$
+declare l lines; n int;
+begin
+  if not is_staff() then raise exception 'Only Seed''s crew can add weights.'; end if;
+  if p_lb_per is null or p_lb_per <= 0 then raise exception 'Type what one weighs.'; end if;
+  select * into l from lines where id = p_line;
+  if not found then raise exception 'That line is gone.'; end if;
+  if l.lb_per is not null then raise exception 'That already has a weight.'; end if;
+  update lines set lb_per = p_lb_per
+   where lb_per is null and lower(item) = lower(l.item) and unit = l.unit and per_pack is not distinct from l.per_pack;
+  get diagnostics n = row_count;
+  update events e set lb_per = x.lb_per from lines x
+   where x.id = e.line_id and e.lb_per is null and x.lb_per is not null;
+  update events set lb_per = p_lb_per
+   where lb_per is null and line_id is null and lower(item) = lower(l.item) and unit = l.unit;
+  update drops d set lb = (select round(coalesce(sum(e.amt * e.lb_per), 0), 1) from events e where e.drop_id = d.id)
+   where exists (select 1 from events e where e.drop_id = d.id and lower(e.item) = lower(l.item) and e.unit = l.unit);
+  return n;
 end $$;
 
 -- Fold one donor name into another. Its intakes count for the one kept.
@@ -655,7 +687,7 @@ begin
     insert into events (by, item, kind, other_kind, unit, lb_per, amt, from_kind, from_id, to_kind, to_id, drop_id)
     values (auth.uid(), s.item, s.kind, s.other_kind, s.unit, round(s.lb / s.amt, 6), s.amt,
             'box', p_fridge::text, 'fridge', p_fridge::text, v);
-    total := total + s.lb;
+    total := total + coalesce(s.lb, 0);
   end loop;
   update drops set lb = round(total, 1) where id = v;
   update boxes set state = 'packing', changed_at = now() where fridge_id = p_fridge;
@@ -682,8 +714,9 @@ create function compost_pickup(p_lb numeric default null, p_who text default nul
 declare v uuid; est numeric;
 begin
   if not is_staff() then raise exception 'Only Seed''s crew can close out compost.'; end if;
+  if not exists (select 1 from stock where place = 'compost') then raise exception 'The compost bin is empty.'; end if;
   select sum(lb) into est from stock where place = 'compost';
-  if est is null then raise exception 'The compost bin is empty.'; end if;
+  if p_lb is null and est is null then raise exception 'Nothing in the bin has a weight yet. Weigh it and type the pounds.'; end if;
   if p_lb is not null and p_lb < 0 then raise exception 'Weight can''t be below zero.'; end if;
   insert into pickups (lb, who, by) values (round(coalesce(p_lb, est), 1), nullif(trim(p_who), ''), auth.uid())
   returning id into v;
@@ -709,14 +742,14 @@ end $$;
 
 -- ── who may call what ────────────────────────────────────────────────────────
 
-revoke execute on function is_staff(), save_intake(date, uuid, jsonb), merge_donors(uuid, uuid),
+revoke execute on function is_staff(), save_intake(date, uuid, jsonb), set_weight(bigint, numeric), merge_donors(uuid, uuid),
   sort_part(bigint, text, text, numeric, text, text), undo_part(bigint),
   move_food(text, text, text, text, text, text, numeric, text, text), save_count(text, text, jsonb),
   scan_out(text, text, text, numeric), set_box(uuid, text), boxes_going(),
   close_drop(uuid, text, text, jsonb, jsonb, text), mark_posted(uuid, text),
   compost_pickup(numeric, text), set_done(text, boolean) from public, anon;
 
-grant execute on function is_staff(), save_intake(date, uuid, jsonb), merge_donors(uuid, uuid),
+grant execute on function is_staff(), save_intake(date, uuid, jsonb), set_weight(bigint, numeric), merge_donors(uuid, uuid),
   sort_part(bigint, text, text, numeric, text, text), undo_part(bigint),
   move_food(text, text, text, text, text, text, numeric, text, text), save_count(text, text, jsonb),
   scan_out(text, text, text, numeric), set_box(uuid, text), boxes_going(),

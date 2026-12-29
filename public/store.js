@@ -41,7 +41,7 @@ function drawStore(first) {
       return `<a class="card hit" href="#spot-${sp.id}">
         <div class="row between"><div class="grow"><b>${esc(sp.name)}</b><div class="small muted">${countedText(sp)}</div></div><span class="chev">›</span></div>
         <div style="margin-top:6px">${rows.length ? rows.map(s => `<div class="row between small" style="padding:3px 0">
-          <span>${lowDot(s)}${esc(s.item)}</span><b class="${lowDot(s) ? "" : "muted"}">${amtText(s.unit, Number(s.amt))}</b></div>`).join("")
+          <span>${lowDot(s)}${esc(s.item)}</span><b class="${lowDot(s) ? "" : "muted"}">${esc(amtText(s.unit, Number(s.amt)))}</b></div>`).join("")
           : `<div class="small muted">Empty.</div>`}</div></a>`;
     }).join("") || `<div class="card empty">No spots yet. Add the store's shelves, fridges, and bins.</div>`}</div>`, v => {
     $("#pickup", v).onclick = pickupSheet;
@@ -70,9 +70,8 @@ function drawSpot(id, first) {
     <h1>${esc(sp.name)}</h1>
     <p class="sub">${esc(spotKinds(sp))} · ${countedText(sp)} · <a href="#" id="editSpot">Edit</a></p>
     <div class="card narrow">${rows.length ? rows.map((s, i) => `
-      <div class="line">${kindDot(s)}<div class="grow"><div class="nm">${lowDot(s)}${esc(s.item)}</div><div class="small muted">≈${fmt(s.lb)} lb</div></div>
-        <input class="t qin" data-i="${i}" inputmode="decimal" value="${esc(typed[typedKey(id, s)] ?? String(round3(Number(s.amt))))}" aria-label="How many ${esc(s.item)}">
-        <span class="small muted unit">${s.unit === "each" ? "" : esc(unitWord(s.unit, 2))}</span>
+      <div class="line${s.unit === "lb" ? " wide-qty" : ""}">${kindDot(s)}<div class="grow"><div class="nm">${lowDot(s)}${esc(s.item)}</div><div class="small muted">${lbOne(s)}</div></div>
+        ${qtyBox(id, s, i)}
         <button class="btn alt slim fit" data-move="${i}">Move</button></div>`).join("")
       : `<div class="empty">Nothing here.</div>`}</div>
     <div class="acts" style="margin-top:8px"><button class="btn" id="saveCount">Save count</button></div>
@@ -80,7 +79,7 @@ function drawSpot(id, first) {
       ? "Type what's really there. A lower count means clients took it. Food that went bad goes to compost with Move."
       : "Saving an empty count still marks the spot as checked."}</p>`, v => {
     $("#editSpot", v).onclick = e => { e.preventDefault(); spotSheet(sp); };
-    v.querySelectorAll("[data-i]").forEach(x => x.oninput = () => { typed[typedKey(id, rows[+x.dataset.i])] = x.value; });
+    bindQty(v, id, rows, () => drawSpot(id));
     v.querySelectorAll("[data-move]").forEach(x => x.onclick = () =>
       moveSheet({ kind: "spot", id }, rows[+x.dataset.move], () => { if (location.hash === `#spot-${id}`) drawSpot(id); }));
 
@@ -89,10 +88,9 @@ function drawSpot(id, first) {
     $("#saveCount", v).onclick = async e => {
       const counts = [];
       for (const s of rows) {
-        const t = typed[typedKey(id, s)];
-        if (t === undefined) continue;
-        const amt = Number(t.trim());
-        if (t.trim() === "" || !(amt >= 0)) return toast(`Type a number for ${s.item}.`);
+        const amt = typedAmt(id, s);
+        if (amt === null) continue;
+        if (!(amt >= 0)) return toast(`Type a number for ${s.item}.`);
         if (amt !== round3(Number(s.amt))) counts.push({ item: s.item, unit: s.unit, amt });
       }
       busy(e.target, "Saving…");

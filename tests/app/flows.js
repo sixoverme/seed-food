@@ -14,6 +14,7 @@
   const submit = async () => { $("#f").requestSubmit(); await tick(80); };
   const click = async el => { (typeof el === "string" ? $(el) : el).click(); await tick(80); };
   const last = pred => [...FAKE.calls].reverse().find(pred);
+  const rowsOfIn = () => SHEETS.find(sh => sh.id === "in").rows();
   const signInAs = async (email, pw) => {
     await go("/");
     fill("#em", email); fill("#pw", pw);
@@ -248,7 +249,8 @@
     ok(/Common items/.test(view()) && !/Usual from/.test(view()), "a new donor gets common items, not usual ones");
 
     await click("[data-addline]");
-    ok(/Add a line/.test(sheet()) && $("#howSeg .on").dataset.v === "weigh", "＋ No barcode opens a line, weighed by default");
+    ok(/Add a line/.test(sheet()) && $("#howSeg .on").dataset.v === "count", "＋ One item opens a line, counted by default");
+    await click('#howSeg [data-v="weigh"]');
     await typeIn("#itm", "cabbage");
     await typeIn("#itm", "cabbage", "change");
     ok($("#catChips .on")?.dataset.v === "produce" && $("#itm").value === "Cabbage", "a known item fills in its name and kind");
@@ -259,6 +261,7 @@
     ok(!sheet() && /40\.5 lb cabbage/.test(view()) && /Produce · weighed/.test(view()), "a weighed line lands in the list");
 
     await click("[data-addline]");
+    ok($("#howSeg .on").dataset.v === "weigh", "the next line opens the way the last one was measured");
     await click('#howSeg [data-v="count"]');
     await typeIn("#itm", "Dog food");
     await typeIn("#itm", "Dog food", "change");
@@ -335,6 +338,14 @@
     ok(sent.Takis.how === "scan" && sent.Takis.upc === "0757528007544" && sent.Takis.qty === 12, "a scanned line keeps its barcode");
     ok(!kept() && /Now sort it/.test(toastText()), "a saved intake leaves the phone");
 
+    // ── weight units ──
+
+    const lbs = (u, a, b = "") => toLb({ u, a, b }, 4);
+    ok(lbs("lb", "2.5") === 2.5 && lbs("oz", "20") === 1.25 && lbs("lboz", "1", "4") === 1.25 && lbs("lboz", "", "8") === 0.5
+      && lbs("g", "454") === 1.0009 && lbs("kg", "1") === 2.2046, "every weight unit turns into pounds");
+    ok(Number.isNaN(lbs("oz", "x")) && newW(1.25, "oz").a === "20" && newW(1.25, "lboz").b === "4" && newW(0.0625).a === "0.0625" && newW(1.9999, "lboz").a === "2",
+      "and back, without losing a light one");
+
     // ── sort ──
 
     await until(() => $("#tabs .nb").textContent === "6");
@@ -398,6 +409,128 @@
     ok(/out for delivery/.test(toastText()) && !/All sorted/.test(sheet()), "a refusal from the database shows as a message");
     closeSheet();
 
+    // ── count sheet ──
+
+    const rowOf = name => draft.sheet.findIndex(r => r.item === name);
+    const putRow = async (name, n, per) => {
+      const i = rowOf(name);
+      if (n !== null) await typeIn(`[data-n="${i}"]`, n);
+      if (per !== null) await typeIn(`[data-per="${i}"]`, per);
+      return i;
+    };
+    location.hash = "#intake";
+    await until(() => /Who's it from/.test(view()));
+    await click(`#donorHits [data-pick="${FAKE.D.hill}"]`);
+    await click("#startIntake");
+    await click("[data-count]");
+    ok(document.querySelectorAll(".cnt-row [data-n]").length >= 21 && $("#cntSave").disabled, "the count sheet has a row for everything on the paper one");
+    const rollRow = await putRow("Dinner rolls/yeast rolls", "8", "24");
+    await putRow("Sliced loaf", "1", null);
+    await putRow("Bagels", "5", null);
+    ok(/14 packages · 192 pieces/.test(view()) && $("#cntSave").textContent === "Add 3 items", "it adds up packages and pieces as they type");
+    ok(/1\.25 lb a pack, from before/.test($(`#under${rowOf("Bagels")}`).textContent), "a pack weighed before brings its weight");
+    await putRow("Bagels", null, "10");
+    ok(/Add a pack's weight/.test($(`#under${rowOf("Bagels")}`).textContent), "but not for a different pack size");
+    await click(`[data-weigh="${rowOf("Bagels")}"]`);
+    ok($(`#sw${rowOf("Bagels")}U`).value === "oz", "a pack's weight starts in ounces, like the label");
+    await typeIn(`#sw${rowOf("Bagels")}`, "40");
+    const cakeRow = rowOf("Cake");
+    await typeIn(`[data-name="${cakeRow}"]`, "Brownies");
+    await putRow("Brownies", "12", "8 ct");
+    await putRow("Cookies", null, "18");
+    await click("#cntSave");
+    ok(/How many packages of Cookies/.test(toastText()) && !kept().lines.length, "a row with no package count is caught");
+    await putRow("Cookies", "lots", "18");
+    await click("#cntSave");
+    ok(/Type a number of packages for Cookies/.test(toastText()), "and so is a count that isn't a number");
+    await putRow("Cookies", "", "");
+    await click("#cntAdd");
+    const addedRow = draft.sheet.length - 1;
+    ok(document.activeElement === $(`[data-name="${addedRow}"]`), "＋ Add a row starts on its name");
+    await typeIn(`[data-n="${addedRow}"]`, "2");
+    await click("#cntSave");
+    ok(/Name that row/.test(toastText()), "an added row needs a name");
+    await typeIn(`[data-name="${addedRow}"]`, "Paper plates");
+    await typeIn(`[data-kind="${addedRow}"]`, "nonfood", "change");
+
+    draft = null;
+    await boot();
+    await until(() => $("#cntSave"));
+    ok($(`[data-n="${rollRow}"]`)?.value === "8" && $(`[data-name="${cakeRow}"]`).value === "Brownies", "a closed app comes back to the counts");
+    await click("#cntBack");
+    ok(/Back to the count sheet/.test(view()), "Back keeps the counts");
+    await click("[data-count]");
+    await click("#cntSave");
+    ok(kept().lines.length === 5 && !kept().sheet && /24 per pack, 192 in all · no weight yet/.test(view()), "Add puts every filled row on the intake at once");
+    ok(/12\.5 lb \+ 4 with no weight yet/.test(view()), "the total says how many have no weight");
+
+    await click("[data-count]");
+    await putRow("Muffins", "2", "6");
+    await click("#cntBack");
+    await click("#finishIntake");
+    ok($("#cntSave") && /aren't added yet/.test(toastText()), "Finish won't drop counts that were never added");
+    await putRow("Muffins", "", "");
+    await click("#cntBack");
+
+    await click("[data-addline]");
+    await click('#howSeg [data-v="count"]');
+    await typeIn("#itm", "Popcorn");
+    await click('#catChips [data-v="grocery"]');
+    await typeIn("#unitSel", "+", "change");
+    ok($("#addLine").disabled, "Other asks what the container is called");
+    await typeIn("#unitNew", "ounces", "change");
+    ok(/Use Weigh/.test(toastText()) && !$("#unitNew").value, "a weight isn't a container");
+    await typeIn("#unitNew", "<i>sleeve");
+    await typeIn("#qty", "3");
+    await typeIn("#packIn2", "6");
+    ok(!$("#addLine").disabled && $("#addLine").textContent.trim() === "Add 3 <i>sleeves", "a counted line needs no weight");
+    await typeIn("#perInU", "lboz", "change");
+    await typeIn("#perIn", "1");
+    await typeIn("#perInOz", "8");
+    ok(/≈4\.5 lb/.test($("#addLine").textContent), "pounds and ounces add up");
+    await click("#addLine");
+    await click("#finishIntake");
+    await until(() => /Sort it/.test(view()));
+    const cl = Object.fromEntries(last(c => c.rpc === "save_intake").args.p_lines.map(l => [l.item, l]));
+    ok(cl["Dinner rolls/yeast rolls"].per_pack === 24 && cl["Dinner rolls/yeast rolls"].lb_per === null && cl["Sliced loaf"].per_pack === null, "counts save with no weight and no made-up one");
+    ok(cl.Bagels.lb_per === 2.5 && cl.Brownies.per_pack === 8 && cl["Paper plates"].kind === "nonfood" && cl.Popcorn.unit === "<i>sleeve" && cl.Popcorn.lb_per === 1.5,
+      "ounces go in as pounds, renamed and added rows keep their names");
+    ok(!$("#view i:not(.bar i):not(.i)") && /<i>sleeves/.test(view()), "a typed container shows as text, never as page code");
+
+    await click(`[data-sort="${lineId("Dinner rolls/yeast rolls")}"]`);
+    await typeIn("#partIn", "8");
+    await click("#putBtn");
+    await until(() => /All sorted/.test(sheet()));
+    closeSheet();
+    location.hash = `#spot-${ns.id}`;
+    await until(() => /Dinner rolls/.test(view()) && $("#saveCount"));
+    ok(/no weight yet/.test(view()) && !/NaN|null/.test(view()), "a shelf shows food with no weight yet");
+
+    R = quickRange("all");
+    location.hash = "#reports";
+    await until(() => $("#addWeights"));
+    ok(/4 lines have no weight yet/.test(view()) && /packages in/.test(view()), "Reports counts packages and says what has no weight");
+    const rr = rowsOfIn().find(r => r[5].startsWith("Dinner rolls"));
+    ok(rr[8] === 8 && rr[10] === 24 && rr[11] === 192 && rr[12] === "" && rr[13] === "no weight yet", "the spreadsheet leaves its pounds blank, not zero");
+    await click("#addWeights");
+    const uw = [...document.querySelectorAll("#sheet .line")].findIndex(x => /Dinner rolls/.test(x.textContent));
+    await typeIn(`#uw${uw}`, "24");
+    await click(`[data-uw="${uw}"]`);
+    await until(() => /3 lines have no weight yet/.test(view()));
+    ok(FAKE.lines.find(l => /^Dinner rolls/.test(l.item)).lb_per === 1.5 && FAKE.events.filter(e => /^Dinner rolls/.test(e.item)).every(e => e.lb_per === 1.5),
+      "adding a weight fills in the line and where the food went");
+    closeSheet();
+
+    // Take these back out, so the counts below start where they did.
+
+    const gone = FAKE.intakes[0].id;
+    const ids = FAKE.lines.filter(l => l.intake_id === gone).map(l => l.id);
+    FAKE.events = FAKE.events.filter(e => !ids.includes(e.line_id));
+    FAKE.lines = FAKE.lines.filter(l => l.intake_id !== gone);
+    FAKE.intakes = FAKE.intakes.filter(i => i.id !== gone);
+    R = null;
+    store.set("seed.how", "weigh");
+
     // ── laptop ──
 
     const phoneWide = wide;
@@ -441,7 +574,7 @@
 
     await click("#pickedUp");
     ok(/Compost picked up/.test(sheet()) && $("#cWho").value === "Green Loop Compost" && $("#cLb").value === "34.8", "Picked up starts with the estimate and last time's partner");
-    $("#cLb").value = "31";
+    await typeIn("#cLb", "31");
     await click("#cGo");
     await until(() => /Nothing waiting/.test(view()));
     const cp = last(c => c.rpc === "compost_pickup")?.args;
@@ -586,13 +719,13 @@
     const rowsOf = id => SHEETS.find(sh => sh.id === id).rows();
     const fin2 = rowsOf("in");
     const cab = fin2.find(r => r[1] === "Dollar Depot" && r[5] === "Cabbage");
-    ok(cab?.[0] === ago(3) && cab[2] === "Grocery store" && cab[4] === "Sam Ortiz" && cab[7] === "scale" && cab[8] === "" && cab[10] === 40.5 && cab[11] === "weighed",
+    ok(cab?.[0] === ago(3) && cab[2] === "Grocery store" && cab[4] === "Sam Ortiz" && cab[7] === "scale" && cab[8] === "" && cab[12] === 40.5 && cab[13] === "weighed",
       "Food in has the donor record and how each line was measured");
-    ok(cab[12] === 0 && cab[13] === 15.5 && cab[14] === 26 && cab[15] === 0, "and where its pounds went");
+    ok(cab[14] === 0 && cab[15] === 15.5 && cab[16] === 26 && cab[17] === 0, "and where its pounds went");
     const beans = fin2.find(r => r[5] === "Canned beans");
-    ok(beans?.[7] === "spreadsheet" && beans[12] === "" && beans[15] === "", "spreadsheet lines leave the sorting columns blank");
+    ok(beans?.[7] === "spreadsheet" && beans[14] === "" && beans[17] === "", "spreadsheet lines leave the sorting columns blank");
     const tk = fin2.find(r => r[1] === "Dollar Depot" && r[5] === "Takis");
-    ok(tk?.[7] === "barcode" && tk[8] === 12 && tk[9] === "packs" && tk[11] === "from barcode", "scanned lines show the count, and the pounds come from the barcode");
+    ok(tk?.[7] === "barcode" && tk[8] === 12 && tk[9] === "packs" && tk[13] === "from barcode", "scanned lines show the count, and the pounds come from the barcode");
     ok(rowsOf("moves").some(r => r[1] === "Cabbage" && r[3] === "Intake from Dollar Depot" && r[4] === "Eastlake Fridge box" && r[7] === 15.5 && r[8] === "Elizabeth Ward"),
       "Where it went names every move and who made it");
     const dr2 = rowsOf("drops");
@@ -661,7 +794,9 @@
     ok(/Move apples/.test(sheet()) && /15 lb here/.test(sheet()) && /Another spot/.test(sheet()), "Move from a spot offers another spot, a fridge box, or compost");
     ok(![...$("#spotSel").options].some(o => o.value === FAKE.S.f2), "another spot leaves out this one");
     await click('#destSeg [data-v="compost"]');
-    await typeIn("#partIn", "5");
+    await typeIn("#partIn", "80");
+    await typeIn("#partInU", "oz", "change");
+    ok($("#partIn").value === "80", "a typed number keeps its digits when the unit changes");
     await click("#moveBtn");
     await until(() => !sheet());
     const mc = last(c => c.rpc === "move_food")?.args;

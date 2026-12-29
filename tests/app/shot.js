@@ -32,6 +32,18 @@
   if (shot === "intake") await to("#intake");
   if (shot === "lines" || shot === "desk") { lines(); await to("#intake"); }
   if (shot === "line") { lines(); await to("#intake"); $("[data-addline]").click(); await tick(); $("#itm").value = "Apples"; $("#itm").dispatchEvent(new Event("change")); }
+  if (shot.startsWith("count-sheet") || shot === "count-lines" || shot === "weights") {
+    if (shot === "count-sheet-desk") wide = () => true;
+    store.set(`seed.intake.${FAKE.ADMIN}`, { donor: FAKE.D.hill, date: todayIso(), lines: [] });
+    await to("#intake"); $("[data-count]").click(); await tick();
+    const put = (attr, i, v) => { const el = $(`[data-${attr}="${i}"]`); el.value = v; el.dispatchEvent(new Event("input")); };
+    for (const [i, n, per] of [[0, 8, 24], [2, 3, 4], [3, 13, 1], [4, 1, ""], [7, 5, 10], [10, 15, 6], [16, 7, 8], [17, 4, 18], [19, 12, 8], [20, 4, "12ct"]]) { put("n", i, n); put("per", i, per); }
+    put("name", 19, "Brownies");
+    if (shot !== "count-sheet" && shot !== "count-sheet-desk") { $("#cntSave").click(); await tick(); }
+    else { $('[data-weigh="0"]').click(); window.scrollTo(0, 0); }
+    if (shot === "weights") { $("#finishIntake").click(); await tick(400); R = quickRange("all"); location.hash = "#reports"; await tick(400); $("#addWeights").click(); }
+  }
+  if (shot === "line-count") { lines(); await to("#intake"); $('[data-usual="Bagels"]').click(); await tick(); $("#perInU").value = "lboz"; $("#perInU").dispatchEvent(new Event("change")); }
   if (shot === "scan-new") {
     lines(); await to("#intake"); $("[data-scan]").click(); await tick();
     $("#upcIn").value = "0041220576463"; $("#upcIn").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" })); await tick(400);

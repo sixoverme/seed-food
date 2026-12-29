@@ -163,6 +163,33 @@ select.t:focus { outline: 3px solid var(--green-soft); border-color: var(--green
 .step button { width: 54px; height: 50px; border: 0; background: none; font-size: 24px; cursor: pointer; }
 .step input { width: 64px; text-align: center; border: 0; font-size: 22px; font-weight: 700; background: none; }
 input.lbper { width: 80px; min-height: 40px; padding: 6px 8px; text-align: center; font-weight: 700; }
+input.bigin { width: 130px; font-size: 22px; font-weight: 700; text-align: center; }
+
+/* a weight: number, ounces when it's lb + oz, unit */
+.wbox { display: inline-flex; gap: 6px; align-items: center; }
+.wbox input.t { width: 84px; font-size: 20px; font-weight: 700; text-align: center; padding: 6px 4px; }
+.wbox input.t + input.t { width: 62px; }
+.wbox select.t { width: auto; padding: 6px 4px 6px 8px; }
+.lf-more { display: flex; flex-wrap: wrap; gap: 0 20px; }
+.lf-more input.lbper { min-height: 50px; font-size: 20px; }
+.line.wide-qty { flex-wrap: wrap; }
+.line.wide-qty > .grow { flex: 1 0 calc(100% - 40px); }
+
+/* the count sheet */
+.cnt { padding: 6px 12px 12px; max-width: 720px; }
+.cnt-row { display: grid; grid-template-columns: minmax(0, 1fr) 60px 60px; gap: 4px 6px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); }
+.cnt-head { border-top: 0; font-size: 13px; font-weight: 700; color: var(--muted); text-align: center; }
+.cnt-head span:first-child { text-align: left; }
+.cnt-row input.t { min-height: 46px; padding: 4px; text-align: center; font-size: 20px; font-weight: 700; }
+.cnt-name { width: 100%; font-size: 16px; min-height: 46px; border: 0; border-bottom: 1.5px solid transparent; background: none; font-weight: 700; padding: 0 2px; text-overflow: ellipsis; }
+.cnt-name:focus { outline: 0; border-bottom-color: var(--green); }
+.cnt-under { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.cnt-under:empty { display: none; }
+.cnt-under .link { padding: 4px 2px; font-size: 14px; }
+.cnt-under select[data-kind] { width: auto; min-height: 40px; padding: 4px 8px; font-size: 15px; }
+.cnt-foot { position: sticky; z-index: 2; bottom: 0; background: var(--bg); padding: 10px 0; max-width: 720px; }
+.cnt-foot .btns { margin-top: 6px; }
+body.nav .cnt-foot { bottom: calc(58px + env(safe-area-inset-bottom)); }
 
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chips button {
@@ -272,6 +299,7 @@ body.nav .toast { bottom: 96px; }
   body.nav main { padding: 22px 32px 48px; max-width: 1240px; }
   body.nav #banner { padding: 12px 32px 0; max-width: 720px; }
   body.nav .toast { bottom: 32px; }
+  body.nav .cnt-foot { bottom: 0; }
   .strip { max-width: 560px; }
   .strip a { flex-direction: row; gap: 10px; min-height: 52px; }
   .acts, .narrow { max-width: 520px; }
@@ -282,7 +310,7 @@ body.nav .toast { bottom: 96px; }
   .steps { max-width: 1072px; }
   .rep-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; }
   .rep-head .btn { width: auto; padding: 0 22px; margin: 8px 0 0; }
-  .rep-stats { grid-template-columns: repeat(5, 1fr); }
+  .rep-stats { grid-template-columns: repeat(7, 1fr); }
   .rep-stats .card:last-child:nth-child(odd) { grid-column: auto; }
   .rep-stats .big { font-size: 30px; }
   .rep3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0 24px; }

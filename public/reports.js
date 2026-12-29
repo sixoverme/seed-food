@@ -112,11 +112,32 @@ function intakeList() {
   for (const r of rep.food) {
     const x = m.get(r.intake_id) ?? { id: r.intake_id, on_date: r.on_date, donor: giverName(r), lines: [], lb: 0 };
     x.lines.push(r);
-    x.lb += Number(r.lb);
+    x.lb += Number(r.lb ?? 0);
     m.set(r.intake_id, x);
   }
   return [...m.values()].sort((a, b) => b.on_date.localeCompare(a.on_date));
 }
+
+// Lines nobody has weighed, one per item and pack size. Weighing one fills in
+// the rest.
+
+function unweighed() {
+  const m = new Map();
+  for (const r of rep.food.filter(r => !hasLb(r))) {
+    const k = `${r.item.trim().toLowerCase()}|${packKey(r.unit, r.per_pack)}`;
+    const x = m.get(k) ?? { ...r, qty: 0, n: 0 };
+    x.qty += Number(r.qty);
+    x.n++;
+    m.set(k, x);
+  }
+  return [...m.values()].sort((a, b) => a.item.localeCompare(b.item));
+}
+
+// Packages are anything counted in a container. Pieces are what was in them,
+// for the lines that say how many per pack.
+
+const packages = rows => sum(rows.filter(r => r.how !== "weigh" && r.unit !== "each"), r => r.qty);
+const pieces = rows => sum(rows, r => r.pieces);
 
 const composted = () => sum(rep.ledger.filter(e => e.to_kind === "compost"), e => e.lb);
 
@@ -126,39 +147,39 @@ const composted = () => sum(rep.ledger.filter(e => e.to_kind === "compost"), e =
 // One row per intake line, with the full donor record and where it went.
 
 function foodInRows() {
-  return [["Date", "Donor", "Donor kind", "Store # or address", "Contact", "Item", "Kind of food", "Measured by", "Count", "Unit",
+  return [["Date", "Donor", "Donor kind", "Store # or address", "Contact", "Item", "Kind of food", "Measured by", "Count", "Unit", "Per pack", "Pieces",
     "Pounds", "Pounds are", "To store (lb)", "To fridge boxes (lb)", "To compost (lb)", "Not sorted yet (lb)"],
     ...[...rep.food].sort((a, b) => a.on_date.localeCompare(b.on_date) || a.line_id - b.line_id).map(r => {
       const weighed = r.how === "weigh";
       return [r.on_date, giverName(r), r.donor_kind ?? "", r.address ?? "", r.org ? r.contact ?? "" : "", r.item, kindName(r),
         { weigh: "scale", count: "count", scan: "barcode", sheet: "spreadsheet" }[r.how],
-        weighed ? "" : Number(r.qty), weighed ? "" : unitName(r.unit), r1(r.lb),
-        weighed ? "weighed" : r.how === "scan" ? "from barcode" : "estimated",
+        weighed ? "" : Number(r.qty), weighed ? "" : unitName(r.unit), num(r.per_pack), num(r.pieces), num(r.lb),
+        !hasLb(r) ? NOWEIGHT : weighed ? "weighed" : r.how === "scan" ? "from barcode" : "estimated",
         num(r.lb_to_store), num(r.lb_to_boxes), num(r.lb_to_compost), num(r.lb_left)];
     })];
 }
 
 function movesRows() {
   return [["Date", "Item", "Kind of food", "From", "To", "Amount", "Unit", "Pounds", "Done by"],
-    ...rep.ledger.map(e => [e.on_date, e.item, kindName(e), e.from_name ?? "", e.to_name ?? "", round3(Number(e.amt)), unitName(e.unit), r1(e.lb), e.by_name ?? ""])];
+    ...rep.ledger.map(e => [e.on_date, e.item, kindName(e), e.from_name ?? "", e.to_name ?? "", round3(Number(e.amt)), unitName(e.unit), num(e.lb), e.by_name ?? ""])];
 }
 
 function dropRows() {
   return [["Date", "Time", "Fridge or blessing box", "Address", "Item", "Kind of food", "Amount", "Unit", "Pounds", "Dropped off by", "Organization", "Fridge after"],
     ...rep.ledger.filter(e => e.to_kind === "fridge").map(e => [e.on_date, seedTime(e.drop_at ?? e.at), e.to_name ?? "", e.fridge_addr ?? "",
-      e.item, kindName(e), round3(Number(e.amt)), unitName(e.unit), r1(e.lb), e.by_name ?? "", e.drop_org ?? "", MAPPILL[e.drop_status]?.[0] ?? ""])];
+      e.item, kindName(e), round3(Number(e.amt)), unitName(e.unit), num(e.lb), e.by_name ?? "", e.drop_org ?? "", MAPPILL[e.drop_status]?.[0] ?? ""])];
 }
 
 function givenRows() {
   return [["Date", "Spot", "Item", "Kind of food", "Amount", "Unit", "Pounds", "How we know", "Done by"],
     ...rep.ledger.filter(e => e.to_kind === "clients").map(e => [e.on_date, e.from_name ?? "", e.item, kindName(e), round3(Number(e.amt)),
-      unitName(e.unit), r1(e.lb), e.how === "scan" ? "Scanned out" : "Recount", e.by_name ?? ""])];
+      unitName(e.unit), num(e.lb), e.how === "scan" ? "Scanned out" : "Recount", e.by_name ?? ""])];
 }
 
 // Food going into the bin, and the weighed pickups that empty it.
 
 function compostRows() {
-  const into = rep.ledger.filter(e => e.to_kind === "compost").map(e => [e.on_date, "Into the bin", e.item, kindName(e), r1(e.lb), e.from_name ?? ""]);
+  const into = rep.ledger.filter(e => e.to_kind === "compost").map(e => [e.on_date, "Into the bin", e.item, kindName(e), num(e.lb), e.from_name ?? ""]);
   const out = rep.pickups.map(p => [p.on_date, "Picked up", "", "", r1(p.lb), p.who ?? ""]);
   return [["Date", "What happened", "Item", "Kind of food", "Pounds", "From or picked up by"], ...[...into, ...out].sort((a, b) => a[0].localeCompare(b[0]))];
 }
@@ -177,10 +198,11 @@ function totalsRows() {
   const label = k => totalsBy === "month" ? monthOf(k + "-01") : k;
   const kinds = Object.keys(KIND);
   const T = {};
-  const at = iso => (T[key(iso)] ??= { intakes: new Set(), in: 0, kind: {}, store: 0, box: 0, compost: 0, given: 0, dropped: 0, drops: 0, sites: new Set(), hh: 0 });
+  const at = iso => (T[key(iso)] ??= { intakes: new Set(), in: 0, kind: {}, store: 0, box: 0, compost: 0, given: 0, dropped: 0, drops: 0, sites: new Set(), hh: 0, food: [] });
   for (const r of rep.food) {
     const t = at(r.on_date);
     t.intakes.add(r.intake_id);
+    t.food.push(r);
     t.in += Number(r.lb);
     t.kind[r.kind] = (t.kind[r.kind] ?? 0) + Number(r.lb);
   }
@@ -200,11 +222,13 @@ function totalsRows() {
   for (const v of rep.visits) at(v.on_date).hh += Number(v.done);
   return [[{ month: "Month", week: "Week of", day: "Day" }[totalsBy], "Donor drop-offs", "lb in", ...kinds.map(k => `lb in: ${KIND[k].label}`),
     "lb sorted to the store", "lb sorted to fridge boxes", "lb composted", "lb given out at the store", "lb dropped at fridges",
-    "Fridge drop-offs", "Fridges and blessing boxes served", "Households served"],
+    "Fridge drop-offs", "Fridges and blessing boxes served", "Households served",
+    "Packages in", "Pieces in", "Lines with no weight yet"],
     ...Object.keys(T).sort().map(k => {
       const t = T[k];
       return [label(k), t.intakes.size, r1(t.in), ...kinds.map(c => r1(t.kind[c] ?? 0)), r1(t.store), r1(t.box), r1(t.compost),
-        r1(t.given), r1(t.dropped), t.drops, t.sites.size, t.hh];
+        r1(t.given), r1(t.dropped), t.drops, t.sites.size, t.hh,
+        r1(packages(t.food)), r1(pieces(t.food)), t.food.filter(r => !hasLb(r)).length];
     })];
 }
 
@@ -355,6 +379,7 @@ function drawReports(first) {
   const comp = composted();
   const dropped = sum(rep.drops, d => d.lb);
   const served = sum(rep.visits, v => v.done);
+  const bare = rep.food.filter(r => !hasLb(r)).length;
   const none = `<div class="empty">Nothing in this range.</div>`;
   const log = intakeList();
   const shown = repAll ? log : log.slice(0, 10);
@@ -371,11 +396,11 @@ function drawReports(first) {
       <thead><tr><th>Date</th><th>From</th><th class="num">Lines</th><th class="num">≈ lb</th></tr></thead>
       <tbody>${shown.map(x => `<tr class="hit" data-log="${x.id}">
         <td><b>${fmtDate(x.on_date)}</b></td><td class="${x.donor === "Not recorded" ? "muted" : ""}">${esc(x.donor)}</td>
-        <td class="num">${x.lines.length}</td><td class="num">${fmt0(x.lb)}</td></tr>`).join("")}</tbody></table>`
+        <td class="num">${x.lines.length}</td><td class="num">${x.lines.some(hasLb) ? fmt0(x.lb) : NOWEIGHT}</td></tr>`).join("")}</tbody></table>`
     : shown.map(x => `
       <div class="line hit" data-log="${x.id}"><div class="grow"><div class="nm">${fmtDate(x.on_date)}</div>
       <div class="small muted">${esc(x.donor)} · ${x.lines.length} line${x.lines.length === 1 ? "" : "s"}</div></div>
-      <b>≈${fmt0(x.lb)} lb</b></div>`).join("");
+      <b>${x.lines.some(hasLb) ? `≈${fmt0(x.lb)} lb` : NOWEIGHT}</b></div>`).join("");
   const more = log.length > 10 ? `<button class="btn alt slim" id="repAll" style="margin-top:10px">${repAll ? "Show the latest 10" : `Show all ${log.length}`}</button>` : "";
   const dropList = !drops.length ? none
     : wide() ? `<table class="tbl">
@@ -401,7 +426,11 @@ function drawReports(first) {
       <div class="card"><div class="big">${fmt0(served)}</div><div class="lbl">households served</div></div>
       <div class="card"><div class="big">${fmt0(comp)}</div><div class="lbl">lb composted</div></div>
       <div class="card"><div class="big">${fmt0(dropped)}</div><div class="lbl">lb dropped at fridges</div></div>
+      <div class="card"><div class="big">${fmt0(packages(rep.food))}</div><div class="lbl">packages in</div></div>
+      <div class="card"><div class="big">${fmt0(pieces(rep.food))}</div><div class="lbl">pieces in, where counted</div></div>
     </div>
+    ${bare ? `<div class="note">${bare} line${bare === 1 ? " has" : "s have"} ${NOWEIGHT}, so the pounds run low.
+      <button class="btn alt slim fit" id="addWeights" style="margin-top:8px">Add weights</button></div>` : ""}
 
     <div class="rep3"><section>
       <h2>By month</h2>
@@ -428,6 +457,7 @@ function drawReports(first) {
     </section></div>
     </div>`, v => {
     $("#export", v).onclick = exportSheet;
+    $("#addWeights", v)?.addEventListener("click", () => weightsSheet());
     v.querySelectorAll("[data-range]").forEach(x => x.onclick = () => setRange(quickRange(x.dataset.range)));
     const rf = $("#rFrom", v), rt = $("#rTo", v);
     rf.onchange = rt.onchange = () => {
@@ -439,12 +469,46 @@ function drawReports(first) {
   });
 }
 
+// Weigh one of each and type it. The pounds fill in for every line like it, and
+// wherever that food went.
+
+function weightsSheet() {
+  const list = unweighed();
+  if (!list.length) return closeSheet();
+  const draw = b => {
+    b.innerHTML = `<h1>Add weights</h1>
+      <p class="sub">Weigh one, or read the label. It fills in every line like it.</p>
+      <div class="card" style="padding:4px 14px">${list.map((r, i) => `<div class="line wide-qty">${kindDot(r)}
+        <div class="grow"><div class="nm">${esc(r.item)}</div><div class="small muted">${esc(amtText(r.unit, r.qty))}${r.per_pack ? ` of ${fmt(r.per_pack)}` : ""} · 1 ${esc(r.unit === "each" ? "of them" : unitWord(r.unit, 1))} weighs</div></div>
+        ${weightBox(`uw${i}`, (r.W ??= newW(0, "oz")))}<button class="btn slim fit" data-uw="${i}">Save</button></div>`).join("")}</div>
+      <button class="btn alt" id="uwDone">Done</button>`;
+    $("#uwDone", b).onclick = closeSheet;
+    list.forEach((r, i) => {
+      const btn = $(`[data-uw="${i}"]`, b);
+      bindWeight(b, `uw${i}`, r.W, { redraw: () => draw(b), enter: () => btn.click() });
+      btn.onclick = async () => {
+        const lb = toLb(r.W, 4);
+        if (!(lb > 0)) return toast(`Type what one weighs.`);
+        busy(btn, "Saving…");
+        const { error } = await sb.rpc("set_weight", { p_line: r.line_id, p_lb_per: lb });
+        if (error) { unbusy(btn, "Save"); return toast(why(error)); }
+        toast(`${r.item} · ${fmt2(lb)} lb each`);
+        list.splice(i, 1);
+        try { await loadReport(); } catch {}
+        if (location.hash === "#reports") drawReports();
+        if (list.length) draw(b); else closeSheet();
+      };
+    });
+  };
+  openSheet("", draw);
+}
+
 function logSheet(id) {
   const x = intakeList().find(i => String(i.id) === id);
   openSheet(`<h1>${fmtDate(x.on_date)}</h1>
-    <p class="sub">${esc(x.donor)} · ≈${fmt0(x.lb)} lb</p>
+    <p class="sub">${esc(x.donor)} · ${lbNote(x.lines, fmt0)}</p>
     <div class="card" style="padding:4px 14px">${x.lines.map(l => `
       <div class="line">${kindDot(l)}
-      <div class="grow"><div class="nm">${esc(lineText({ ...l, qty: Number(l.qty) }))}</div><div class="small muted">${esc(kindName(l))} · ${HOW[l.how]}</div></div>
-      <span class="small muted">≈${fmt(l.lb)} lb</span></div>`).join("")}</div>`);
+      <div class="grow"><div class="nm">${esc(lineText({ ...l, qty: Number(l.qty) }))}</div><div class="small muted">${esc(kindName(l))} · ${HOW[l.how]}${l.per_pack ? ` · ${fmt(l.per_pack)} per ${esc(unitWord(l.unit, 1))}` : ""}</div></div>
+      <span class="small muted">${lbOne(l)}</span></div>`).join("")}</div>`);
 }
