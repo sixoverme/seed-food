@@ -386,12 +386,18 @@ async function dropoff() {
 }
 
 function drawDrop(first) {
-  if (trip?.step === 1 && goingBox(trip.fridge)?.state !== "out") trip = null;
+  if (trip?.step === 1 && !(goingBox(trip.fridge) && carries(goingBox(trip.fridge)))) trip = null;
   const html = !trip ? dropList() : trip.step === 0 ? dropWhere() : trip.step === 1 ? dropAt() : dropDone();
   (first ? show : paint)(html, bindDrop);
 }
 
-const goingPill = b => b.state === "out" ? `<span class="pill p-blue">Out</span>` : `<span class="pill p-green">Ready</span>`;
+const goingPill = b => b.state === "out" ? `<span class="pill p-blue">${b.mine ? "You have it" : b.taken_by ? `Out with ${esc(firstName(b.taken_by))}` : "Out"}</span>` : `<span class="pill p-green">Ready</span>`;
+
+// Drivers deliver and put back only the boxes they took. Seed's crew can do
+// either for any box. The database holds the same rule.
+
+const carries = b => b.state === "out" && (b.mine || state.me.role !== "driver");
+const backBtn = b => carries(b) ? `<button class="btn alt slim fit" data-putback="${b.fridge_id}" style="margin-top:10px">Put back</button>` : "";
 
 function boxItems(b) {
   return `${b.lines.map(l => `<div class="line"><div class="grow nm">${esc(stockText(l))}</div><span class="muted">${lbOne(l)}</span></div>`).join("")}
@@ -405,7 +411,7 @@ function dropList() {
   const driver = state.me.role === "driver";
   const load = [...food.going].sort(byNeed);
   const ready = load.some(b => b.state === "ready");
-  const carrying = load.some(b => b.state === "out");
+  const carrying = load.some(carries);
   const pick = load.find(b => b.fridge_id === dropPick) ?? (wide() ? load[0] : null);
   const list = !load.length ? `<div class="card empty">No boxes ready yet.</div>`
     : wide() ? `<div class="drop-split">
@@ -420,12 +426,13 @@ function dropList() {
         <div class="row between"><div class="grow"><b class="formhead">${esc(pick.name)}</b><div class="small muted">${esc(pick.addr ?? "")}</div>
           <div class="small muted">${mapLine(fridgeOf(pick.fridge_id))}</div></div>${goingPill(pick)}</div>
         <h2>What's going</h2>
-        ${boxItems(pick)}
+        ${boxItems(pick)}${backBtn(pick)}
       </div></div>`
     : load.map(b => `<div class="card hit" data-drop="${b.fridge_id}">
       <div class="row between"><div class="grow"><b>${esc(b.name)}</b><div class="small muted">${esc(b.addr ?? "")} · ${lbNote(b.lines)}</div></div>
         ${goingPill(b)}<span class="chev">${b === pick ? "⌄" : "›"}</span></div>
       ${b === pick ? `<div style="margin-top:6px"><div class="small muted" style="margin-bottom:4px">${mapLine(fridgeOf(b.fridge_id))}</div>${boxItems(b)}</div>` : ""}
+      ${backBtn(b)}
     </div>`).join("");
   return `<h1>${driver ? `Hi, ${esc(firstName(state.me.name))}` : "Drop-off"}</h1>
     <p class="sub">${driver && state.me.org ? `${esc(state.me.org)} · ` : ""}Take boxes out to fridges and blessing boxes. Open a box to see what's in it.</p>
@@ -443,12 +450,12 @@ const stepBar = () => `<div class="steps">${[0, 1, 2].map(i => `<span class="${i
 // stop from the boxes they're carrying.
 
 function dropWhere() {
-  const out = food.going.filter(b => b.state === "out").sort(byNeed);
+  const out = food.going.filter(carries).sort((a, b) => b.mine - a.mine || byNeed(a, b));
   return `${stepBar()}<h1>Where are you?</h1>
     <p class="sub">Pick the fridge or blessing box you're at.</p>
     <div class="card narrow" style="padding:0 14px">${out.map(b => `
       <div class="line hit" data-at="${b.fridge_id}"><div class="grow"><div class="nm">${esc(b.name)}</div><div class="small muted">${esc(b.addr ?? "")}</div></div>
-      <span class="chev">›</span></div>`).join("")}</div>
+      ${b.mine ? "" : goingPill(b)}<span class="chev">›</span></div>`).join("")}</div>
     <div class="acts" style="margin-top:12px"><button class="btn alt" id="cancelDrop">Back</button></div>`;
 }
 
@@ -493,7 +500,7 @@ function dropDone() {
   const kinds = [...new Set(trip.kept.map(l => kindText(l).toLowerCase()))].join(", ");
   const body = `Seed Theater drop · ${trip.lb ? `${fmt0(trip.lb)} lb` : `${trip.kept.length} item${trip.kept.length === 1 ? "" : "s"}`}${kinds ? `: ${kinds}` : ""}`;
   const pin = { stocked: "var(--green)", low: "var(--gold)", empty: "var(--clay)" }[trip.status];
-  const more = food.going.some(b => b.state === "out");
+  const more = food.going.some(carries);
   return `${stepBar()}<h1>Drop closed ✓</h1>
     <p class="sub">${esc(trip.name)} · ${lbNote(trip.kept)} · saved in Seed's app</p>
     <div class="drop-step"><div>
@@ -516,6 +523,7 @@ function bindDrop(v) {
     drawDrop();
   });
   $("#takeBoxes", v)?.addEventListener("click", takeSheet);
+  v.querySelectorAll("[data-putback]").forEach(x => x.onclick = e => { e.stopPropagation(); putBackSheet(goingBox(x.dataset.putback)); });
   $("#startDrop", v)?.addEventListener("click", startTrip);
   $("#cancelDrop", v)?.addEventListener("click", () => { if (trip?.url) URL.revokeObjectURL(trip.url); trip = null; drawDrop(true); });
   v.querySelectorAll("[data-at]").forEach(x => x.onclick = () => { Object.assign(trip, { step: 1, fridge: x.dataset.at }); drawDrop(true); });
@@ -539,7 +547,7 @@ function bindDrop(v) {
   $("#nextStop", v)?.addEventListener("click", () => {
     if (trip.url) URL.revokeObjectURL(trip.url);
     trip = null;
-    if (food.going.some(b => b.state === "out")) startTrip();
+    if (food.going.some(carries)) startTrip();
     else drawDrop(true);
   });
 }
@@ -547,7 +555,7 @@ function bindDrop(v) {
 // A stop starts at "Where are you?", or skips it when there's one box out.
 
 function startTrip() {
-  const out = food.going.filter(b => b.state === "out");
+  const out = food.going.filter(carries);
   trip = { step: 0, skip: new Set(), checks: Object.fromEntries(CHECKS.map(([k]) => [k, true])), status: "stocked", note: "" };
   if (out.length === 1) Object.assign(trip, { step: 1, fridge: out[0].fridge_id });
   drawDrop(true);
@@ -602,25 +610,43 @@ async function closeDrop(btn) {
   }
 }
 
+// Undoes taking a box, by mistake or because it couldn't be delivered.
+
+function putBackSheet(b) {
+  openSheet(`<h1>Put ${esc(b.name)}'s box back?</h1>
+    <p class="sub">Only if the box is at Seed. It goes back to Ready with the same food in it.</p>
+    <div class="btns"><button class="btn alt" id="pbNo">Cancel</button><button class="btn" id="pbYes">Put it back</button></div>`, s => {
+    $("#pbNo", s).onclick = closeSheet;
+    $("#pbYes", s).onclick = async e => {
+      busy(e.target, "Saving…");
+      const { error } = await sb.rpc("set_box", { p_fridge: b.fridge_id, p_state: "ready" });
+      if (error) { unbusy(e.target, "Put it back"); return toast(why(error)); }
+      closeSheet();
+      toast(`${b.name} is back to Ready`);
+      await reload(["going"]);
+      if (location.hash === "#dropoff" || state.me.role === "driver") drawDrop();
+    };
+  });
+}
+
 // Ready boxes, taken one at a time as they go in the car.
 
 function takeSheet() {
-  const staff = state.me.role !== "driver";
   const draw = b => {
-    const list = food.going.filter(x => x.state === "ready" || x.taken);
+    const list = food.going.filter(x => x.state === "ready" || x.mine || x.taken);
     b.innerHTML = `<h1>Take boxes</h1>
       <p class="sub">Tap each box as it goes in the car.</p>
       <div class="card" style="padding:4px 14px">${list.map(x => `
         <div class="line"><div class="grow"><div class="nm">${esc(x.name)}</div><div class="small muted">${lbNote(x.lines)}</div></div>
         ${x.state === "out"
-          ? `<span class="pill p-blue">Taken</span>${staff ? `<button class="btn alt slim fit" data-back="${x.fridge_id}">Put back</button>` : ""}`
+          ? `<span class="pill p-blue">Taken</span><button class="btn alt slim fit" data-back="${x.fridge_id}">Put back</button>`
           : `<button class="btn slim fit" data-take="${x.fridge_id}">Take it</button>`}</div>`).join("") || `<div class="empty">No boxes are ready.</div>`}</div>
       <div style="margin-top:14px"><button class="btn" id="takeDone">Done</button></div>`;
     const set = async (id, to) => {
       const { error } = await sb.rpc("set_box", { p_fridge: id, p_state: to });
       if (error) return toast(why(error));
       const x = goingBox(id);
-      Object.assign(x, { state: to, taken: true });
+      Object.assign(x, { state: to, taken: true, mine: to === "out", taken_by: to === "out" ? state.me.name : null });
       draw(b);
     };
     b.querySelectorAll("[data-take]").forEach(y => y.onclick = () => set(y.dataset.take, "out"));

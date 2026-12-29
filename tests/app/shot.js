@@ -70,5 +70,6 @@
   if (shot === "pickup") { await to("#store"); $("#pickup").click(); }
   if (shot === "reports" || shot === "export") { R = quickRange("all"); await to("#reports"); await tick(300); }
   if (shot === "export") $("#export").click();
+  if (shot === "putback") { await to("#dropoff"); $("[data-putback]").click(); }
   if (shot === "driver") { FAKE.session = { user: { id: FAKE.DRIVER } }; history.replaceState(null, "", `/?shot=${shot}`); await boot(); await tick(300); }
 })();

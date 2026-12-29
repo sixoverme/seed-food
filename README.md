@@ -24,7 +24,7 @@ It is Seed's app, separate from the fridge map. It reads and posts to the map on
 | Donors | Everyone who gives food, with their details and drop-offs. Edit, archive, or combine two names for one donor. |
 | Sort | Each new line splits into parts: a store spot, a fridge box, or compost. Undo per part. |
 | Fridges | Each fridge's box: fix amounts, move food out, add from the store, mark ready. Close out the compost bin. |
-| Drop-off | Take ready boxes, pick the stop, uncheck what didn't go in, run the maintenance checks, photo, how full, close. Drivers see only this. |
+| Drop-off | Take ready boxes, put back one taken by mistake (drivers only their own, the crew any), pick the stop, uncheck what didn't go in, run the maintenance checks, photo, how full, close. Drivers see only this. |
 | Store | Seed's shelves, fridges, and bins. Recount a spot (a lower count means clients took it), move food, add or remove spots, scan out a client pickup. |
 | Reports | Totals and charts for a date range, in pounds, packages, and pieces. Add weights fills in food nobody had weighed. Six grant spreadsheets as CSV, or all of them as tabs in one Excel file. |
 

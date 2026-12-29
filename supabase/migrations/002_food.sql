@@ -167,6 +167,7 @@ create table boxes (
   name        text not null check (length(trim(name)) between 1 and 120),
   addr        text check (length(addr) <= 200),
   state       text not null default 'packing' check (state in ('packing', 'ready', 'out')),
+  taken_by    uuid references people (id) on delete set null,
   changed_at  timestamptz not null default now()
 );
 
@@ -625,24 +626,30 @@ begin
   values (auth.uid(), h.item, h.kind, h.other_kind, p_unit, round(h.lb / h.amt, 6), p_amt, 'spot', p_spot, 'clients', 'scan');
 end $$;
 
--- packing → ready → out. A driver can only take a ready box out.
+-- packing → ready → out. A driver can take a ready box out, and put back only
+-- a box they took. Seed's crew can put back any box.
 
 create function set_box(p_fridge uuid, p_state text) returns void
   language plpgsql security definer set search_path = public as $$
-declare st text; driver boolean := not is_staff();
+declare st text; who uuid; driver boolean := not is_staff();
 begin
   if not is_member() then raise exception 'Sign in first.'; end if;
-  select state into st from boxes where fridge_id = p_fridge for update;
+  select state, taken_by into st, who from boxes where fridge_id = p_fridge for update;
   if not found then raise exception 'That box is gone.'; end if;
   if st = p_state then return; end if;
-  if driver and not (st = 'ready' and p_state = 'out') then raise exception 'Drivers can only pick up ready boxes.'; end if;
+  if driver and st = 'out' and p_state = 'ready' then
+    if who is distinct from auth.uid() then raise exception 'You can only put back a box you took.'; end if;
+  elsif driver and not (st = 'ready' and p_state = 'out') then
+    raise exception 'Drivers can only pick up ready boxes.';
+  end if;
   if (st, p_state) not in (('packing', 'ready'), ('ready', 'packing'), ('ready', 'out'), ('out', 'ready')) then
     raise exception 'A box goes packing, then ready, then out.';
   end if;
   if p_state = 'ready' and not exists (select 1 from stock where place = 'box' and place_id = p_fridge::text) then
     raise exception 'Pack something first.';
   end if;
-  update boxes set state = p_state, changed_at = now() where fridge_id = p_fridge;
+  update boxes set state = p_state, changed_at = now(), taken_by = case when p_state = 'out' then auth.uid() end
+   where fridge_id = p_fridge;
 end $$;
 
 -- Boxes ready to go or out with a driver, with what's in them. Drivers read
@@ -654,6 +661,7 @@ begin
   if not is_member() then raise exception 'Sign in first.'; end if;
   return (select coalesce(json_agg(json_build_object(
       'fridge_id', b.fridge_id, 'name', b.name, 'addr', b.addr, 'state', b.state,
+      'taken_by', (select p.name from people p where p.id = b.taken_by), 'mine', coalesce(b.taken_by = auth.uid(), false),
       'lines', (select coalesce(json_agg(json_build_object(
                   'item', s.item, 'kind', s.kind, 'other_kind', s.other_kind,
                   'unit', s.unit, 'amt', s.amt, 'lb', s.lb) order by s.item), '[]')
@@ -676,7 +684,9 @@ declare b boxes; v uuid; s record; total numeric := 0;
 begin
   if not is_member() then raise exception 'Sign in first.'; end if;
   select * into b from boxes where fridge_id = p_fridge for update;
-  if not found or b.state <> 'out' then raise exception 'You''re not carrying a box for this one.'; end if;
+  if not found or b.state <> 'out' or not (is_staff() or b.taken_by is not distinct from auth.uid()) then
+    raise exception 'You''re not carrying a box for this one.';
+  end if;
   if p_status not in ('stocked', 'low', 'empty') then raise exception 'Say how full it is now.'; end if;
   if coalesce(p_photo, '') not like p_fridge::text || '/%' then raise exception 'A photo is required to close.'; end if;
   insert into drops (fridge_id, fridge_name, fridge_addr, by, org, status, photo, checks, note)
@@ -693,7 +703,7 @@ begin
     total := total + coalesce(s.lb, 0);
   end loop;
   update drops set lb = round(total, 1) where id = v;
-  update boxes set state = 'packing', changed_at = now() where fridge_id = p_fridge;
+  update boxes set state = 'packing', changed_at = now(), taken_by = null where fridge_id = p_fridge;
   return v;
 end $$;
 

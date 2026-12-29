@@ -10,6 +10,10 @@
     const saved = JSON.parse(localStorage.getItem(KEY));
     if (saved) for (const k of KEEP) if (k in saved) FAKE[k] = saved[k];
   } catch {}
+
+  // Every box that's out needs someone who has it.
+
+  FAKE.boxes.filter(b => b.state === "out" && !b.taken_by).forEach(b => { b.taken_by = FAKE.DRIVER; });
   const keep = () => {
     if (window.DEMO_RESET) return;
     const now = JSON.stringify(Object.fromEntries(KEEP.map(k => [k, FAKE[k]])));

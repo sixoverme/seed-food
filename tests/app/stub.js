@@ -95,7 +95,7 @@
     ],
     boxes: [
       { fridge_id: M.east, name: "Eastlake Fridge", addr: "2 East St", state: "packing", changed_at: hoursAgo(430) },
-      { fridge_id: M.river, name: "Riverside Fridge", addr: "100 River St", state: "out", changed_at: hoursAgo(1) },
+      { fridge_id: M.river, name: "Riverside Fridge", addr: "100 River St", state: "out", taken_by: DRIVER, changed_at: hoursAgo(1) },
       { fridge_id: M.north, name: "Northside Fridge", addr: "1 North Ave", state: "ready", changed_at: hoursAgo(20) },
       { fridge_id: M.glass, name: "Glass St Pantry Box", addr: "3 Glass St", state: "packing", changed_at: hoursAgo(30) },
     ],
@@ -513,11 +513,13 @@
     const b = F.boxes.find(x => x.fridge_id === p_fridge);
     if (!b) return fail("That box is gone.");
     if (b.state === p_state) return { data: null, error: null };
-    if (!staff() && !(b.state === "ready" && p_state === "out")) return fail("Drivers can only pick up ready boxes.");
+    if (!staff() && b.state === "out" && p_state === "ready") {
+      if (b.taken_by !== me().id) return fail("You can only put back a box you took.");
+    } else if (!staff() && !(b.state === "ready" && p_state === "out")) return fail("Drivers can only pick up ready boxes.");
     const ok = [["packing", "ready"], ["ready", "packing"], ["ready", "out"], ["out", "ready"]].some(([a, z]) => a === b.state && z === p_state);
     if (!ok) return fail("A box goes packing, then ready, then out.");
     if (p_state === "ready" && !stock().some(r => r.place === "box" && r.place_id === p_fridge)) return fail("Pack something first.");
-    Object.assign(b, { state: p_state, changed_at: new Date().toISOString() });
+    Object.assign(b, { state: p_state, taken_by: p_state === "out" ? me().id : null, changed_at: new Date().toISOString() });
     return { data: null, error: null };
   }
 
@@ -526,6 +528,7 @@
     const all = stock();
     return { data: F.boxes.filter(b => b.state === "ready" || b.state === "out").sort((a, z) => a.name.localeCompare(z.name)).map(b => ({
       fridge_id: b.fridge_id, name: b.name, addr: b.addr, state: b.state,
+      taken_by: F.people.find(p => p.id === b.taken_by)?.name ?? null, mine: !!b.taken_by && b.taken_by === me().id,
       lines: all.filter(r => r.place === "box" && r.place_id === b.fridge_id).sort((a, z) => a.item.localeCompare(z.item))
         .map(({ item, kind, other_kind, unit, amt, lb }) => ({ item, kind, other_kind, unit, amt, lb })),
     })), error: null };
@@ -534,7 +537,7 @@
   function closeDrop({ p_fridge, p_status, p_photo, p_skip = [], p_checks = {}, p_note = null }) {
     if (!member()) return fail("Sign in first.");
     const b = F.boxes.find(x => x.fridge_id === p_fridge);
-    if (!b || b.state !== "out") return fail("You're not carrying a box for this one.");
+    if (!b || b.state !== "out" || !(staff() || b.taken_by === me().id)) return fail("You're not carrying a box for this one.");
     if (!["stocked", "low", "empty"].includes(p_status)) return fail("Say how full it is now.");
     if (!String(p_photo ?? "").startsWith(p_fridge + "/")) return fail("A photo is required to close.");
     const id = crypto.randomUUID();
@@ -548,7 +551,7 @@
     F.drops.unshift({ id, fridge_id: p_fridge, fridge_name: b.name, fridge_addr: b.addr, on_date: today, at: new Date().toISOString(),
       by: me().id, org: me().org ?? null, status: p_status, photo: p_photo, checks: p_checks ?? {}, note: p_note?.trim() || null,
       lb: Math.round(lb * 10) / 10, map_posted_at: null, map_error: null });
-    Object.assign(b, { state: "packing", changed_at: new Date().toISOString() });
+    Object.assign(b, { state: "packing", taken_by: null, changed_at: new Date().toISOString() });
     return { data: id, error: null };
   }
 
