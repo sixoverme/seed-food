@@ -313,3 +313,13 @@ body.nav .toast { bottom: 96px; }
   .rep-drops > :first-child { flex: 3 1 460px; }
   .chips button:hover { border-color: #cbbfa8; }
 }
+
+/* drivers have no sidebar, so their pages use the whole screen */
+@media (min-width: 600px) {
+  body.driver .app { max-width: none; }
+  body.driver .top { padding-left: 32px; padding-right: 32px; }
+  body.driver main { padding: 22px 32px 48px; max-width: 1240px; margin: 0 auto; }
+}
+@media (min-width: 1240px) {
+  body.driver .top { padding-left: calc((100% - 1240px) / 2 + 32px); padding-right: calc((100% - 1240px) / 2 + 32px); }
+}

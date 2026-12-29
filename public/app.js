@@ -157,6 +157,7 @@ function tabs() {
   const staff = !!state.me && state.me.role !== "driver";
   nav.hidden = !staff;
   document.body.classList.toggle("nav", staff);
+  document.body.classList.toggle("driver", state.me?.role === "driver");
   if (!staff) return;
   const h = location.hash;
   const on = h === "#sort" ? "#intake" : h.startsWith("#fridge-") ? "#fridges" : h.startsWith("#spot-") ? "#store"
