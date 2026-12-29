@@ -338,8 +338,9 @@ function donorHits() {
   const q = (pick.q ?? "").trim().toLowerCase();
   if (!q) {
     const recent = recentDonors();
-    return recent.length ? `<label class="f">Recent</label><div class="chips">${recent.map(d =>
-      `<button class="${pick.donor === d.id ? "on" : ""}" data-pick="${d.id}">${esc(donorName(d))}</button>`).join("")}</div>` : "";
+    return `${recent.length ? `<label class="f">Recent</label><div class="chips">${recent.map(d =>
+      `<button class="${pick.donor === d.id ? "on" : ""}" data-pick="${d.id}">${esc(donorName(d))}</button>`).join("")}</div>` : ""}
+      <button class="btn alt slim" style="margin-top:10px" data-newdonor>＋ New donor</button>`;
   }
   const hits = food.donors
     .filter(d => [d.org, d.contact, d.address, ...(d.aka ?? [])].some(s => s?.toLowerCase().includes(q)))
@@ -367,7 +368,7 @@ function intakeStart() {
     <label class="f" for="intakeDate">Date</label>
     <input class="t" type="date" id="intakeDate" max="${todayIso()}" value="${pick.date || todayIso()}">
     <p class="small muted" style="margin:6px 2px 0">Logging an older drop-off? Change the date.</p>
-    <div style="margin-top:14px"><button class="btn" id="startIntake" ${pick.donor ? "" : "disabled"}>${draft ? "Back to the items" : "Start logging items"}</button></div>
+    <div style="margin-top:14px"><button class="btn" id="startIntake" ${pick.donor ? "" : "disabled"}>${draft?.onSheet ? "Back to the count sheet" : draft ? "Back to the items" : "Start logging items"}</button></div>
   </div>`;
 }
 
@@ -389,12 +390,36 @@ function intakeButtons() {
 
 const sheetBtn = () => `<button class="btn" data-count>${sheetUsed().length ? "Back to the count sheet" : "Count sheet"}</button>`;
 
+// Phone: who the food is from stays at the top of every intake screen, with
+// what Seed has on file for them. Tapping it changes the donor or date.
+
+function fromCard() {
+  const d = donorById(draft.donor);
+  const info = [d?.kind, d?.address, d?.org?.trim() ? d.contact : "", d?.reach].filter(Boolean).join(" · ");
+  return `<div class="card hit" id="changeDonor" role="button" tabindex="0">
+    <div class="small muted">Who's it from?</div>
+    <div class="row between"><div class="grow nm">${esc(donorName(d))}</div><span class="link" style="padding:0">Change</span></div>
+    <div class="small muted">${esc(info || "No address or contact on file")}</div>
+    <div class="small muted">${fmtDate(draft.date)}</div></div>`;
+}
+
+function bindFrom(v) {
+  const c = $("#changeDonor", v);
+  if (!c) return;
+  c.onclick = () => {
+    Object.assign(pick, { changing: true, donor: draft.donor, q: donorName(donorById(draft.donor)), date: draft.date });
+    drawIntake(true);
+  };
+  c.onkeydown = e => { if (e.key === "Enter") c.onclick(); };
+}
+
 // Phone, step two: log each line. Where it goes is decided after, on Sort.
 
 function intakePhone() {
   return `${strip("intake")}
-  <div class="row between"><h1>Intake</h1><button class="pill p-blue hit" id="changeDonor" aria-label="Change who it's from or the date">${esc(donorName(donorById(draft.donor)))} ✎</button></div>
-  <p class="sub">${fmtDate(draft.date)} · log what came in. You'll sort it into the store, fridge boxes, and compost after.</p>
+  <h1>Intake</h1>
+  ${fromCard()}
+  <p class="sub">Log what came in. You'll sort it into the store, fridge boxes, and compost after.</p>
   ${sheetBtn()}
   <div class="btns" style="margin-top:8px">
     <button class="btn alt" data-scan>Scan barcodes</button>
@@ -477,7 +502,7 @@ function bindIntake(v) {
   };
   const bindHits = () => {
     hits.querySelectorAll("[data-pick]").forEach(x => x.onclick = () => choose(x.dataset.pick));
-    $("[data-newdonor]", hits)?.addEventListener("click", () => donorSheet(pick.q.trim(), d => choose(d.id)));
+    $("[data-newdonor]", hits)?.addEventListener("click", () => donorSheet((pick.q ?? "").trim(), d => choose(d.id)));
   };
   if (dq) {
     dq.oninput = () => {
@@ -503,10 +528,7 @@ function bindIntake(v) {
     saveDraft();
     drawIntake(true);
   });
-  $("#changeDonor", v)?.addEventListener("click", () => {
-    Object.assign(pick, { changing: true, donor: draft.donor, q: donorName(donorById(draft.donor)), date: draft.date });
-    drawIntake(true);
-  });
+  bindFrom(v);
 
   $("[data-count]", v)?.addEventListener("click", openCountSheet);
   $("[data-addline]", v)?.addEventListener("click", () => lineSheet());
@@ -631,7 +653,8 @@ function countSheet() {
   const t = sheetTotals();
   return `${strip("intake")}
   <h1>Count sheet</h1>
-  <p class="sub">${esc(donorName(donorById(draft.donor)))} · ${fmtDate(draft.date)} · fill in what came and skip the rest. Tap a name to change it.</p>
+  ${wide() ? "" : fromCard()}
+  <p class="sub">${wide() ? `${esc(donorName(donorById(draft.donor)))} · ${fmtDate(draft.date)} · fill` : "Fill"} in what came and skip the rest. Tap a name to change it.</p>
   <div class="card cnt">
     <div class="cnt-row cnt-head"><span>Item</span><span>Packs</span><span>Per pack</span></div>
     ${draft.sheet.map((r, i) => `<div class="cnt-row">
@@ -648,6 +671,7 @@ function countSheet() {
 }
 
 function bindSheet(v) {
+  bindFrom(v);
   const rows = draft.sheet;
   const totals = () => {
     const t = sheetTotals();

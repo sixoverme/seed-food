@@ -224,6 +224,9 @@
     const recent = [...document.querySelectorAll("#donorHits [data-pick]")].map(b => b.textContent);
     ok(recent.join() === "Mark,Northside Market,Hill City Bakery", "recent donors show first, newest first, archived ones left out");
     ok($("#startIntake").disabled, "Start waits for a donor");
+    await click("[data-newdonor]");
+    ok(/New donor/.test(sheet()) && $("#dAddress") && $("#dContact") && $("#dReach"), "＋ New donor shows before anything is typed, with address and contact");
+    closeSheet();
     await typeIn("#donorQ", "east");
     ok(/Eastgate Church/.test($("#donorHits").textContent) && /archived/.test($("#donorHits").textContent), "typing finds archived donors too, marked archived");
     await typeIn("#donorQ", "Dollar Depot");
@@ -246,6 +249,7 @@
 
     await click("#startIntake");
     ok(/Dollar Depot/.test($("#changeDonor")?.textContent) && kept()?.donor === dd, "Start opens the intake, kept on the phone");
+    ok(/Grocery store · Sam Ortiz/.test($("#changeDonor").textContent), "the donor's details stay on the screen");
     ok(/Common items/.test(view()) && !/Usual from/.test(view()), "a new donor gets common items, not usual ones");
 
     await click("[data-addline]");
@@ -424,6 +428,10 @@
     await click("#startIntake");
     await click("[data-count]");
     ok(document.querySelectorAll(".cnt-row [data-n]").length >= 21 && $("#cntSave").disabled, "the count sheet has a row for everything on the paper one");
+    ok(/Hill City Bakery/.test($("#changeDonor")?.textContent), "the count sheet shows who it's from");
+    await click("#changeDonor");
+    ok($("#donorQ").value === "Hill City Bakery" && /Back to the count sheet/.test(view()), "and they can change it from there");
+    await click("#startIntake");
     const rollRow = await putRow("Dinner rolls/yeast rolls", "8", "24");
     await putRow("Sliced loaf", "1", null);
     await putRow("Bagels", "5", null);
