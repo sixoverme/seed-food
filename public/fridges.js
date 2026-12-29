@@ -404,17 +404,25 @@ function boxItems(b) {
     <div class="row between" style="border-top:1px solid var(--line);padding-top:10px"><b>Total</b><b>${lbNote(b.lines)}</b></div>`;
 }
 
-// Boxes ready or out. Laptop: a table, with the picked box beside it. Phone:
-// tap a box to open it.
+// Boxes ready or out. With room for two columns: a table, with the picked box
+// beside it. On a phone or most tablets: tap a box to open it.
+
+const roomy = () => wide() && $("#view").clientWidth >= 890;
+let wasRoomy = null;
+addEventListener("resize", () => {
+  if (!$("#startDrop") || roomy() === wasRoomy) return;
+  drawDrop();
+});
 
 function dropList() {
   const driver = state.me.role === "driver";
+  wasRoomy = roomy();
   const load = [...food.going].sort(byNeed);
   const ready = load.some(b => b.state === "ready");
   const carrying = load.some(carries);
-  const pick = load.find(b => b.fridge_id === dropPick) ?? (wide() ? load[0] : null);
+  const pick = load.find(b => b.fridge_id === dropPick) ?? (roomy() ? load[0] : null);
   const list = !load.length ? `<div class="card empty">No boxes ready yet.</div>`
-    : wide() ? `<div class="drop-split">
+    : roomy() ? `<div class="drop-split">
       <div class="card"><table class="tbl">
         <thead><tr><th>Fridge or blessing box</th><th>On the map</th><th>Box</th><th class="num">≈ lb</th></tr></thead>
         <tbody>${load.map(b => { const f = fridgeOf(b.fridge_id); return `<tr class="hit ${b === pick ? "sel" : ""}" data-drop="${b.fridge_id}">
@@ -519,7 +527,7 @@ function dropDone() {
 
 function bindDrop(v) {
   v.querySelectorAll("[data-drop]").forEach(x => x.onclick = () => {
-    dropPick = wide() || dropPick !== x.dataset.drop ? x.dataset.drop : null;
+    dropPick = roomy() || dropPick !== x.dataset.drop ? x.dataset.drop : null;
     drawDrop();
   });
   $("#takeBoxes", v)?.addEventListener("click", takeSheet);

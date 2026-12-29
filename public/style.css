@@ -223,7 +223,9 @@ table.tbl tr.hit:hover td { background: var(--bg); }
 .desk-intake .lf-how { grid-area: how; }
 .desk-intake .lf-kind { grid-area: kind; }
 .desk-intake .lf-add { grid-area: add; align-self: end; }
-.desk-split { display: grid; grid-template-columns: minmax(300px, 2fr) minmax(560px, 3fr); gap: 0 24px; align-items: start; }
+.desk-split { display: flex; flex-wrap: wrap; gap: 0 24px; align-items: flex-start; }
+.desk-split > * { flex: 2 1 300px; min-width: 0; }
+.desk-split > :last-child { flex: 3 1 560px; }
 
 /* fridges and drop-off */
 .back { display: inline-block; margin: 0 0 6px; text-decoration: none; color: var(--green); font-weight: 700; }
@@ -306,6 +308,8 @@ body.nav .toast { bottom: 96px; }
   .rep3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0 24px; }
   .rep3 section { display: flex; flex-direction: column; }
   .rep3 .card { flex: 1; }
-  .rep-drops { display: grid; grid-template-columns: minmax(0, 3fr) minmax(300px, 2fr); gap: 0 24px; align-items: start; }
+  .rep-drops { display: flex; flex-wrap: wrap; gap: 0 24px; align-items: flex-start; }
+  .rep-drops > * { flex: 2 1 300px; min-width: 0; }
+  .rep-drops > :first-child { flex: 3 1 460px; }
   .chips button:hover { border-color: #cbbfa8; }
 }

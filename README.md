@@ -77,5 +77,6 @@ A free Supabase project pauses after a week with no use. Daily use keeps it awak
 - `tests/functions.mjs` runs the claim function in Deno against a fake API
 - `tests/app` drives the real app in headless Chrome against a fake Supabase, fake fridge map, and fake Open Food Facts
 - `tests/app/camera.py` plays a drawn barcode as Chrome's camera and scans it with the real reader (needs ffmpeg)
+- `tests/app/fit.js` opens every screen at phone, tablet, and laptop widths and fails if anything is cut off
 - `tests/app/shot.js` + `preview.html` render each screen at phone width, and intake at laptop width, for a look
 - `./demo.sh` serves the demo locally (see Demo above)
