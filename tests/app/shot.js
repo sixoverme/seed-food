@@ -38,6 +38,8 @@
     lines(); await to("#intake"); $("[data-scan]").click(); await tick();
     $("#upcIn").value = "0041220576463"; $("#upcIn").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" })); await tick(400);
   }
+  if (shot === "donors" || shot === "donor") await to("#donors");
+  if (shot === "donor") $(`[data-donor="${FAKE.D.north}"]`).click();
   if (shot === "sort") await to("#sort");
   if (shot === "sort-line") { await to("#sort"); $("[data-sort]").click(); await tick(); $('#destSeg [data-v="box"]').click(); }
   if (shot === "fridges") await to("#fridges");

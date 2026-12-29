@@ -402,6 +402,7 @@ function intakeStart() {
     <input class="t" type="date" id="intakeDate" max="${todayIso()}" value="${pick.date || todayIso()}">
     <p class="small muted" style="margin:6px 2px 0">Logging an older drop-off? Change the date.</p>
     <div style="margin-top:14px"><button class="btn" id="startIntake" ${pick.donor ? "" : "disabled"}>${draft ? "Back to the items" : "Start logging items"}</button></div>
+    <a class="link" href="#donors" style="display:inline-block;margin-top:8px">All donors</a>
   </div>`;
 }
 
@@ -426,12 +427,11 @@ function intakeButtons() {
 
 function fromCard() {
   const d = donorById(draft.donor);
-  const info = [d?.kind, d?.address, d?.org?.trim() ? d.contact : "", d?.reach].filter(Boolean).join(" · ");
   return `<div class="card hit" id="changeDonor" role="button" tabindex="0">
     <div class="small muted">Who's it from?</div>
     <div class="row between"><div class="grow nm">${esc(donorName(d))}</div><span class="link" style="padding:0">Change</span></div>
-    <div class="small muted">${esc(info || "No address or contact on file")}</div>
-    <div class="small muted">${fmtDate(draft.date)}</div></div>`;
+    <div class="small muted">${esc(donorInfo(d) || "No address or contact on file")}</div>
+    <div class="row between"><div class="small muted">${fmtDate(draft.date)}</div><button class="link small" style="padding:0" data-editdonor>Edit donor info</button></div></div>`;
 }
 
 function bindFrom(v) {
@@ -441,7 +441,7 @@ function bindFrom(v) {
     Object.assign(pick, { changing: true, donor: draft.donor, q: donorName(donorById(draft.donor)), date: draft.date });
     drawIntake(true);
   };
-  c.onkeydown = e => { if (e.key === "Enter") c.onclick(); };
+  c.onkeydown = e => { if (e.key === "Enter" && e.target === c) c.onclick(); };
 }
 
 // Phone, step two: log each line. Where it goes is decided after, on Sort.
@@ -480,6 +480,7 @@ function intakeDesk() {
       <label class="f" for="donorQ" style="margin-top:0">Who's it from?</label>
       <input class="t" id="donorQ" placeholder="Business, nonprofit, or person" autocomplete="off" value="${esc(typing ? pick.q : donorName(d))}">
       <div id="donorHits">${typing ? donorHits() : ""}</div>
+      <div class="row" style="gap:18px">${d ? `<button class="link small" data-editdonor>Edit donor info</button>` : ""}<a class="link small" href="#donors">All donors</a></div>
     </div>
     <div style="width:210px">
       <label class="f" for="intakeDate" style="margin-top:0">Date</label>
@@ -557,6 +558,10 @@ function bindIntake(v) {
     drawIntake(true);
   });
   bindFrom(v);
+  $("[data-editdonor]", v)?.addEventListener("click", e => {
+    e.stopPropagation();
+    donorSheet(donorById(draft.donor), () => { if (location.hash === "#intake") drawIntake(); });
+  });
 
   $("[data-addline]", v)?.addEventListener("click", () => lineSheet());
   $("[data-scan]", v)?.addEventListener("click", () => lineSheet({ how: "scan" }));
@@ -968,12 +973,16 @@ async function lookUp(upc) {
 
 // A new donor. Grant reports count food by organization, so the business or
 // nonprofit name is required. A person giving on their own goes in by full name.
+// Pass a donor instead of a typed name to edit it. An old donor known only by a
+// contact name can be saved without the business name.
 
-function donorSheet(typed, after) {
-  const D = { org: typed, kind: "", address: "", contact: "", reach: "" };
+function donorSheet(from, after) {
+  const old = typeof from === "string" ? null : from;
+  const D = old ? Object.fromEntries(["org", "kind", "address", "contact", "reach"].map(k => [k, old[k] ?? ""]))
+    : { org: from, kind: "", address: "", contact: "", reach: "" };
   const draw = b => {
     const person = D.kind === "Person";
-    b.innerHTML = `<h1>New donor</h1>
+    b.innerHTML = `<h1>${old ? "Edit donor" : "New donor"}</h1>
       <p class="sub">Grant reports count food by organization. Use the business or nonprofit name, not the person who dropped it off.</p>
       <label class="f" for="dOrg">${person ? "Person's full name" : "Business or nonprofit name"}</label>
       <input class="t" id="dOrg" maxlength="120" value="${esc(D.org)}" placeholder="${person ? "first and last name" : "the store, company, or nonprofit"}">
@@ -985,18 +994,31 @@ function donorSheet(typed, after) {
       <input class="t" id="dContact" maxlength="120" value="${esc(D.contact)}" placeholder="who drops it off, first and last name">
       <label class="f" for="dReach">Phone or email <span class="muted">(optional)</span></label>
       <input class="t" id="dReach" maxlength="200" value="${esc(D.reach)}">
-      <div style="margin-top:16px"><button class="btn" id="saveDonor">Save donor</button></div>`;
+      <div style="margin-top:16px"><button class="btn" id="saveDonor">Save donor</button></div>
+      ${old ? `<div class="btns" style="margin-top:8px"><button class="btn alt slim" id="mergeDonor">Same as another donor?</button>
+        <button class="btn alt slim" id="archDonor">${old.archived_at ? "Bring back" : "Archive"}</button></div>
+        <p class="small muted" style="margin:8px 2px 0">${old.archived_at ? "Archived donors are left off the usual list." : "Archive a donor who's stopped giving. Their history stays."}</p>` : ""}`;
     const keep = () => ["org", "address", "contact", "reach"].forEach(k => (D[k] = $("#d" + k[0].toUpperCase() + k.slice(1), b).value.trim()));
     b.querySelectorAll("#kindChips button").forEach(x => x.onclick = () => { keep(); D.kind = D.kind === x.dataset.v ? "" : x.dataset.v; draw(b); });
     $("#saveDonor", b).onclick = async () => {
       keep();
-      if (!D.org) return toast(person ? "Add the person's full name." : "Add the business or nonprofit name.");
-      const same = food.donors.find(d => [d.org, d.contact].some(s => s?.trim().toLowerCase() === D.org.toLowerCase()));
+      if (!D.org && !(old && !old.org?.trim() && D.contact)) return toast(person ? "Add the person's full name." : "Add the business or nonprofit name.");
+      const same = D.org && food.donors.find(d => d !== old && [d.org, d.contact].some(s => s?.trim().toLowerCase() === D.org.toLowerCase()));
+      if (same && old) return toast(`${donorName(same)} is already a donor. Use “Same as another donor?” to put them together.`);
       if (same) { closeSheet(); toast(`${donorName(same)} is already a donor`); return after(same); }
       const btn = $("#saveDonor", b);
       busy(btn, "Saving…");
-      const row = { org: D.org, created_by: state.me.id };
-      for (const k of ["kind", "address", "contact", "reach"]) row[k] = D[k] || null;
+      const row = {};
+      for (const k of ["org", "kind", "address", "contact", "reach"]) row[k] = D[k] || null;
+      if (old) {
+        const { error } = await sb.from("donors").update(row).eq("id", old.id);
+        if (error) { unbusy(btn, "Save donor"); return toast(why(error)); }
+        Object.assign(old, row);
+        closeSheet();
+        toast("Donor saved");
+        return after(old);
+      }
+      row.created_by = state.me.id;
       const { data, error } = await sb.from("donors").insert(row).select().single();
       if (error) { unbusy(btn, "Save donor"); return toast(why(error)); }
       food.donors.push(data);
@@ -1004,8 +1026,109 @@ function donorSheet(typed, after) {
       toast("Donor saved");
       after(data);
     };
+    $("#mergeDonor", b)?.addEventListener("click", () => mergeSheet(old, after));
+    $("#archDonor", b)?.addEventListener("click", async () => {
+      const archived_at = old.archived_at ? null : todayIso();
+      const { error } = await sb.from("donors").update({ archived_at }).eq("id", old.id);
+      if (error) return toast(why(error));
+      old.archived_at = archived_at;
+      closeSheet();
+      toast(archived_at ? `${donorName(old)} archived` : `${donorName(old)} is back on the list`);
+      after(old);
+    });
   };
   openSheet("", draw);
+}
+
+// Two names for the same donor. The one that was open is kept and gets the
+// other's drop-offs, plus any details it was missing.
+
+function mergeSheet(kept, after) {
+  let other = null;
+  let q = "";
+  const drops = d => food.intakes.filter(i => i.donor_id === d.id).length;
+  const draw = b => {
+    if (other) {
+      b.innerHTML = `<h1>Put them together?</h1>
+        <p class="sub"><b>${esc(donorName(other))}</b> goes away. Its drop-offs move to <b>${esc(donorName(kept))}</b>, along with any details that one is missing. This can't be undone.</p>
+        <div class="btns"><button class="btn alt" id="mgBack">Back</button><button class="btn clay" id="mgGo">Put together</button></div>`;
+      $("#mgBack", b).onclick = () => { other = null; draw(b); };
+      $("#mgGo", b).onclick = async e => {
+        busy(e.target, "Saving…");
+        const { error } = await sb.rpc("merge_donors", { p_keep: kept.id, p_other: other.id });
+        if (error) { unbusy(e.target, "Put together"); return toast(why(error)); }
+        if (draft?.donor === other.id) { draft.donor = kept.id; saveDraft(); }
+        if (pick.donor === other.id) pick.donor = kept.id;
+        try { await loadFood(["donors", "intakes", "waiting"]); } catch {}
+        closeSheet();
+        toast(`Now one donor: ${donorName(kept)}`);
+        after(donorById(kept.id) ?? kept);
+      };
+      return;
+    }
+    b.innerHTML = `<h1>Same as another donor?</h1>
+      <p class="sub">Pick the other name for ${esc(donorName(kept))}.</p>
+      <input class="t" id="mgQ" placeholder="Search donors" autocomplete="off" value="${esc(q)}">
+      <div id="mgList" style="margin-top:8px"></div>`;
+    const list = () => {
+      $("#mgList", b).innerHTML = donorSearch(q).filter(d => d.id !== kept.id).map(d => `<div class="line hit" data-mg="${d.id}">
+        <div class="grow"><div class="nm">${esc(donorName(d))}</div><div class="small muted">${drops(d)} drop-off${drops(d) === 1 ? "" : "s"}</div></div></div>`).join("")
+        || `<div class="empty">No other donor by that name.</div>`;
+      b.querySelectorAll("[data-mg]").forEach(x => x.onclick = () => { other = donorById(x.dataset.mg); draw(b); });
+    };
+    $("#mgQ", b).oninput = e => { q = e.target.value; list(); };
+    list();
+  };
+  openSheet("", draw);
+}
+
+const donorSearch = q => food.donors
+  .filter(d => !q.trim() || [d.org, d.contact, d.address, d.reach, ...(d.aka ?? [])].some(s => s?.toLowerCase().includes(q.trim().toLowerCase())))
+  .sort((a, b) => donorName(a).localeCompare(donorName(b)));
+
+const donorInfo = d => [d?.kind, d?.address, d?.org?.trim() ? d.contact : "", d?.reach].filter(Boolean).join(" · ");
+
+// Every donor, with what's on file. Tap one to edit it.
+
+let donorQ = "";
+
+async function donorsPage() {
+  donorQ = "";
+  await foodScreen(["donors", "intakes"], drawDonors);
+}
+
+function drawDonors(first) {
+  const noOrg = food.donors.filter(d => !d.archived_at && !d.org?.trim()).length;
+  (first ? show : paint)(`<h1>Donors</h1>
+    <p class="sub">Tap a donor to edit, archive, or combine two names.</p>
+    <div class="acts"><button class="btn" id="addDonor">＋ New donor</button></div>
+    ${noOrg ? `<div class="note narrow">${noOrg} donor${noOrg === 1 ? " needs" : "s need"} a business name. Grant reports count food by organization.</div>` : ""}
+    <input class="t narrow" id="dnQ" style="margin-top:12px" placeholder="Search name, address, contact" autocomplete="off" value="${esc(donorQ)}">
+    <div id="dnList"></div>`, v => {
+    const redraw = () => { if (location.hash === "#donors") drawDonors(); };
+    const row = d => {
+      const mine = food.intakes.filter(i => i.donor_id === d.id);
+      const last = mine.map(i => i.on_date).sort().at(-1);
+      return `<div class="line hit" data-donor="${d.id}" role="button" tabindex="0"><div class="grow">
+        <div class="nm">${esc(donorName(d))}${d.org?.trim() ? "" : ` <span class="pill p-gold">needs business name</span>`}</div>
+        <div class="small muted">${esc(donorInfo(d) || "No address or contact on file")}</div>
+        <div class="small muted">${mine.length ? `${mine.length} drop-off${mine.length === 1 ? "" : "s"} · last ${fmtDate(last)}` : "No drop-offs yet"}</div></div>
+        <span class="chev">›</span></div>`;
+    };
+    const list = () => {
+      const hits = donorSearch(donorQ);
+      const live = hits.filter(d => !d.archived_at), old = hits.filter(d => d.archived_at);
+      $("#dnList", v).innerHTML = `<div class="card" style="margin-top:12px;max-width:720px">${live.map(row).join("") || `<div class="empty">${donorQ.trim() ? "Nobody by that name." : "No donors yet."}</div>`}</div>
+        ${old.length ? `<h2>Archived</h2><div class="card" style="max-width:720px">${old.map(row).join("")}</div>` : ""}`;
+      v.querySelectorAll("[data-donor]").forEach(x => {
+        x.onclick = () => donorSheet(donorById(x.dataset.donor), redraw);
+        x.onkeydown = e => { if (e.key === "Enter") x.onclick(); };
+      });
+    };
+    $("#dnQ", v).oninput = e => { donorQ = e.target.value; list(); };
+    $("#addDonor", v).onclick = () => donorSheet("", redraw);
+    list();
+  });
 }
 
 

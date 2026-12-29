@@ -21,13 +21,14 @@ It is Seed's app, separate from the fridge map. It reads and posts to the map on
 |---|---|
 | Sign in, join, People | Invite links, passwords, turning access on and off |
 | Intake | Pick the donor and date, then log what came in: tap a pill for anything logged before and type how many, scan a barcode with the camera, or count or weigh something new. Weights take lb, oz, lb + oz, g, or kg, and are optional on counted food. The intake in progress stays on the phone until it's saved. |
+| Donors | Everyone who gives food, with their details and drop-offs. Edit, archive, or combine two names for one donor. |
 | Sort | Each new line splits into parts: a store spot, a fridge box, or compost. Undo per part. |
 | Fridges | Each fridge's box: fix amounts, move food out, add from the store, mark ready. Close out the compost bin. |
 | Drop-off | Take ready boxes, pick the stop, uncheck what didn't go in, run the maintenance checks, photo, how full, close. Drivers see only this. |
 | Store | Seed's shelves, fridges, and bins. Recount a spot (a lower count means clients took it), move food, add or remove spots, scan out a client pickup. |
 | Reports | Totals and charts for a date range, in pounds, packages, and pieces. Add weights fills in food nobody had weighed. Six grant spreadsheets as CSV, or all of them as tabs in one Excel file. |
 
-Today and Donors are still in `mockups/index.html`.
+Today is still in `mockups/index.html`.
 
 The app never writes to the fridge map. A closed drop is saved in Seed's database with `map_posted_at` empty.
 

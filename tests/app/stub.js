@@ -372,6 +372,18 @@
     return { data: id, error: null };
   }
 
+  function mergeDonors({ p_keep, p_other }) {
+    if (!staff()) return fail("Only Seed's crew can merge donors.");
+    const d = F.donors.find(x => x.id === p_keep), o = F.donors.find(x => x.id === p_other);
+    if (p_keep === p_other) return fail("Pick a different donor to merge.");
+    if (!d || !o) return fail("That donor is gone.");
+    F.intakes.filter(i => i.donor_id === p_other).forEach(i => { i.donor_id = p_keep; });
+    d.aka = [...new Set([...(d.aka ?? []), ...(o.aka ?? []), o.org, o.contact].filter(s => s?.trim()))];
+    for (const k of ["org", "kind", "address", "contact", "reach"]) d[k] = d[k]?.trim() || o[k];
+    F.donors = F.donors.filter(x => x !== o);
+    return { data: null, error: null };
+  }
+
   // Fills a weight in on every unweighed line of that item in the same package,
   // and wherever that food has gone since.
 
@@ -569,6 +581,7 @@
     if (fn === "make_link") return invite("d".repeat(64), { person_id: args.p_person });
     if (fn === "cancel_invite") { F.invites = F.invites.filter(i => i.code !== args.p_code); return { data: null, error: null }; }
     if (fn === "save_intake") return saveIntake(args);
+    if (fn === "merge_donors") return mergeDonors(args);
     if (fn === "set_weight") return setWeight(args);
     if (fn === "sort_part") return sortPart(args);
     if (fn === "undo_part") return undoPart(args);

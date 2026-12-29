@@ -844,6 +844,62 @@
       && given.some(r => r[1] === "Dry goods shelf" && r[2] === "Takis" && r[7] === "Scanned out"),
       "Store given out shows recounts and scans");
 
+    // ── donors ──
+
+    location.hash = "";
+    await until(() => $('#view a[href="#donors"]'));
+    location.hash = "#donors";
+    await until(() => $("[data-donor]"));
+    ok(/store #12, Dayton Blvd · Rita Long/.test(view()) && /drop-offs? · last/.test(view()) && /1 donor needs a business name/.test(view()), "Donors lists everyone, with details, drop-offs, and who needs a business name");
+    await typeIn("#dnQ", "dayton");
+    ok(document.querySelectorAll("[data-donor]").length === 1, "search finds an address");
+    await click(`[data-donor="${FAKE.D.north}"]`);
+    ok(/Edit donor/.test(sheet()) && $("#dContact").value === "Rita Long", "a donor opens with what's on file");
+    $("#dOrg").value = "Hill City Bakery";
+    await click("#saveDonor");
+    ok(/already a donor/.test(toastText()) && sheet(), "a rename can't make a second donor with the same name");
+    $("#dOrg").value = "Northside Market";
+    $("#dReach").value = " 423-555-0101 ";
+    $("#dContact").value = "";
+    await click("#saveDonor");
+    await until(() => !sheet());
+    const du = last(c => c.table === "donors" && c.update);
+    ok(du.where.id === FAKE.D.north && du.update.reach === "423-555-0101" && du.update.contact === null && /423-555-0101/.test(view()), "saving updates that donor, and the list shows it");
+    await typeIn("#dnQ", "");
+    await click(`[data-donor="${FAKE.D.mark}"]`);
+    $("#dAddress").value = "Main St";
+    await click("#saveDonor");
+    await until(() => !sheet());
+    ok(FAKE.donors.find(d => d.id === FAKE.D.mark).address === "Main St", "a donor known only by a contact name can still be updated");
+    await click(`[data-donor="${FAKE.D.hill}"]`);
+    await click("#archDonor");
+    ok(FAKE.donors.find(d => d.id === FAKE.D.hill).archived_at === todayIso() && /Archived[\s\S]*Hill City Bakery/.test(view()), "Archive moves a donor down to Archived");
+    await click(`[data-donor="${FAKE.D.hill}"]`);
+    await click("#archDonor");
+    ok(FAKE.donors.find(d => d.id === FAKE.D.hill).archived_at === null, "Bring back brings them back");
+    const marks = FAKE.intakes.filter(i => i.donor_id === FAKE.D.mark).length;
+    const norths = FAKE.intakes.filter(i => i.donor_id === FAKE.D.north).length;
+    await click(`[data-donor="${FAKE.D.north}"]`);
+    await click("#mergeDonor");
+    ok(!$(`[data-mg="${FAKE.D.north}"]`), "a donor can't be combined with itself");
+    await click(`[data-mg="${FAKE.D.mark}"]`);
+    ok(/can't be undone/.test(sheet()) && !last(c => c.rpc === "merge_donors"), "combining asks first");
+    await click("#mgGo");
+    await until(() => !sheet());
+    ok(FAKE.intakes.filter(i => i.donor_id === FAKE.D.north).length === marks + norths && !$(`[data-donor="${FAKE.D.mark}"]`), "the drop-offs move over and the other name is gone");
+
+    location.hash = "#intake";
+    await until(() => $("[data-pick]"));
+    await click(`[data-pick="${FAKE.D.north}"]`);
+    await click("#startIntake");
+    await click("[data-editdonor]");
+    ok(/Edit donor/.test(sheet()) && $("[data-addline]"), "a donor can be edited from the middle of an intake");
+    $("#dAddress").value = "store #14";
+    await click("#saveDonor");
+    await until(() => !sheet());
+    ok(/store #14/.test($("#changeDonor").textContent), "and the intake shows the change");
+    await click("#cancelIntake");
+
     // ── drivers ──
 
     await out();

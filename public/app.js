@@ -138,6 +138,7 @@ function route() {
   if (h === "#people" && state.me.role === "admin") return people();
   if (h === "#intake") return intake();
   if (h === "#sort") return sort();
+  if (h === "#donors") return donorsPage();
   if (h === "#store") return storePage();
   if (h.startsWith("#spot-")) return spotPage();
   if (h === "#fridges") return fridges();
@@ -159,7 +160,7 @@ function tabs() {
   if (!staff) return;
   const h = location.hash;
   const on = h === "#sort" ? "#intake" : h.startsWith("#fridge-") ? "#fridges" : h.startsWith("#spot-") ? "#store"
-    : ["#intake", "#store", "#fridges", "#dropoff", "#reports", "#people"].includes(h) ? h : "#";
+    : ["#intake", "#store", "#fridges", "#dropoff", "#reports", "#donors", "#people"].includes(h) ? h : "#";
   const n = food.waiting.length;
   const tab = (href, icon, label, extra = "", cls = "") =>
     `<a href="${href}" class="${on === href ? "on" : ""} ${cls}"><span class="i" aria-hidden="true">${icon}</span>${label}${extra}</a>`;
@@ -170,6 +171,7 @@ function tabs() {
     ${tab("#fridges", "▣", "Fridges")}
     ${tab("#dropoff", "➜", "Drop-off")}
     ${tab("#reports", "▤", "Reports")}
+    ${tab("#donors", "♡\uFE0E", "Donors", "", "side-only")}
     ${state.me.role === "admin" ? tab("#people", "☺\uFE0E", "People", "", "side-only") : ""}
   </div>`;
 }
@@ -316,11 +318,15 @@ async function home() {
     <p class="sub">You're signed in as ${roleText(role)}.</p>
     <div class="btns acts"><a class="btn" href="#intake">＋ New intake</a><a class="btn alt" href="#dropoff">Drop-off</a></div>
     ${waitingNote()}
-    ${role === "admin" ? `<a class="card hit" href="#people" style="margin-top:12px">
+    <a class="card hit" href="#donors" style="margin-top:12px">
+      <div class="nm">Donors</div>
+      <div class="small muted">Everyone who gives food. Edit names, addresses, and contacts.</div>
+    </a>
+    ${role === "admin" ? `<a class="card hit" href="#people">
       <div class="nm">People</div>
       <div class="small muted">Invite volunteers and admins. Send someone a new sign-in link.</div>
     </a>` : ""}
-    <div class="note narrow">Donors and today's appointments move in from the mockup next.</div>`;
+    <div class="note narrow">Today's appointments move in from the mockup next.</div>`;
   show(html());
   try { await loadFood(["waiting"]); } catch { return; }
   if (state.me && (location.hash === "" || location.hash === "#")) paint(html());

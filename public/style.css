@@ -67,7 +67,7 @@ h2 { font-size: 15px; text-transform: uppercase; letter-spacing: .06em; color: v
 .btn.slim { min-height: 40px; font-size: 15px; }
 .btn:disabled { opacity: .45; cursor: default; }
 .btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.link { border: 0; background: none; color: var(--green); font-weight: 700; padding: 8px 0; cursor: pointer; }
+.link { text-decoration: none; border: 0; background: none; color: var(--green); font-weight: 700; padding: 8px 0; cursor: pointer; }
 
 .pill { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 13px; font-weight: 700; white-space: nowrap; }
 .p-green { background: var(--green-soft); color: var(--green); }
