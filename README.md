@@ -12,6 +12,7 @@ It is Seed's app, separate from the fridge map. It reads and posts to the map on
 - Sort, Fridges and Drop-off read the fridge map's public fridge list with the map's own public key (in `config.js`). Nothing writes to the map.
 - Drop photos go to Seed's private `drops` storage bucket, shrunk to about 1600px first.
 - Reports read two views in `003_reports.sql`, `food_in` and `ledger`, in pages of 1000 rows. The Excel file is built in the browser with no library.
+- `scan.js` reads barcodes with the phone's own reader, or with `vendor/barcode-detector` (MIT) and its zxing WebAssembly file where there isn't one. Pictures never leave the phone.
 - A barcode Seed hasn't logged is looked up on Open Food Facts. Only the barcode is sent.
 
 ## Screens built
@@ -19,20 +20,20 @@ It is Seed's app, separate from the fridge map. It reads and posts to the map on
 | Screen | What it does |
 |---|---|
 | Sign in, join, People | Invite links, passwords, turning access on and off |
-| Intake | Pick the donor and date, then log what came in: the count sheet (packages and how many per pack, laid out like the paper one), or one item at a time by counting, weighing, or scanning. Weights take lb, oz, lb + oz, g, or kg, and are optional on counted food. The intake in progress stays on the phone until it's saved. |
+| Intake | Pick the donor and date, then log what came in: tap a pill for anything logged before and type how many, scan a barcode with the camera, or count or weigh something new. Weights take lb, oz, lb + oz, g, or kg, and are optional on counted food. The intake in progress stays on the phone until it's saved. |
 | Sort | Each new line splits into parts: a store spot, a fridge box, or compost. Undo per part. |
 | Fridges | Each fridge's box: fix amounts, move food out, add from the store, mark ready. Close out the compost bin. |
 | Drop-off | Take ready boxes, pick the stop, uncheck what didn't go in, run the maintenance checks, photo, how full, close. Drivers see only this. |
 | Store | Seed's shelves, fridges, and bins. Recount a spot (a lower count means clients took it), move food, add or remove spots, scan out a client pickup. |
 | Reports | Totals and charts for a date range, in pounds, packages, and pieces. Add weights fills in food nobody had weighed. Six grant spreadsheets as CSV, or all of them as tabs in one Excel file. |
 
-Today and Donors are still in `mockups/index.html`. Printed QR labels for spots and boxes wait for camera scanning.
+Today and Donors are still in `mockups/index.html`.
 
 The app never writes to the fridge map. A closed drop is saved in Seed's database with `map_posted_at` empty.
 
 ## Demo
 
-https://sixoverme.github.io/seed-food/ runs the app against a fake Supabase with made-up data. Nothing is saved, and a reload starts it over. The sign-in screen offers three demo accounts: an admin, a volunteer, and a partner-org driver. Sort and Drop-off read the real fridge map's public list and never write to it.
+https://sixoverme.github.io/seed-food/ runs the app against a fake Supabase with made-up data. What gets added stays in that browser, and Start over clears it. The sign-in screen offers three demo accounts: an admin, a volunteer, and a partner-org driver. Sort and Drop-off read the real fridge map's public list and never write to it.
 
 - `./demo.sh` serves the same demo on http://localhost:8780
 - `./demo.sh --build DIR` writes it as a static site
@@ -74,5 +75,6 @@ A free Supabase project pauses after a week with no use. Daily use keeps it awak
 - `tests/sql` runs the migrations in PGlite and checks the row rules and claim steps
 - `tests/functions.mjs` runs the claim function in Deno against a fake API
 - `tests/app` drives the real app in headless Chrome against a fake Supabase, fake fridge map, and fake Open Food Facts
+- `tests/app/camera.py` plays a drawn barcode as Chrome's camera and scans it with the real reader (needs ffmpeg)
 - `tests/app/shot.js` + `preview.html` render each screen at phone width, and intake at laptop width, for a look
 - `./demo.sh` serves the demo locally (see Demo above)

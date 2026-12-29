@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
-# The app against a fake Supabase, for a look. Nothing is saved anywhere, and a
-# reload starts the fake data over. The sign-in screen offers three demo
+# The app against a fake Supabase, for a look. What gets added stays in that
+# browser and goes nowhere else. The sign-in screen offers three demo
 # accounts. The fridge list comes from the real map, read only.
 #
 #   ./demo.sh               serves http://localhost:8780
@@ -26,6 +26,10 @@ build() {
   # The fake crew includes a booby-trapped name for the tests. Drop it here.
 
   printf 'FAKE.people = FAKE.people.filter(p => !p.name.includes("<"));\n' >> "$WEB/vendor/supabase-2.117.2.js"
+
+  # What gets added in the demo stays in this browser.
+
+  cat "$ROOT/demo/keep.js" >> "$WEB/vendor/supabase-2.117.2.js"
 
   # No service worker, so the demo never caches itself over the real app.
 

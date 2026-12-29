@@ -13,7 +13,7 @@ const ROOT = process.argv[2];
 try { await fetch("http://127.0.0.1:8000/"); console.log("Port 8000 is busy. Stop whatever is on it first."); process.exit(2); } catch {}
 
 const env = { ...process.env, DENO_NO_PACKAGE_JSON: "1" };
-const DENO = ["-y", "deno@2.9.6"];
+const DENO = ["-y", "--prefer-offline", "deno@2.9.6"];
 const FN = `${ROOT}/supabase/functions/claim/index.ts`;
 let fails = 0;
 const ok = (cond, msg) => { console.log(`${cond ? "PASS" : "FAIL"}  ${msg}`); if (!cond) fails++; };

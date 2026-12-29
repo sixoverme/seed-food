@@ -384,6 +384,7 @@
     const same = x => x.item.toLowerCase() === l.item.toLowerCase() && x.unit === l.unit;
     const hit = F.lines.filter(x => !x.lb_per && same(x) && (x.per_pack ?? null) === (l.per_pack ?? null));
     hit.forEach(x => { x.lb_per = p_lb_per; });
+    F.products.filter(x => !x.lb_per && same(x) && (x.per_pack ?? null) === (l.per_pack ?? null)).forEach(x => { x.lb_per = p_lb_per; });
     F.events.filter(e => !e.lb_per && same(e)).forEach(e => {
       if (!e.line_id || hit.some(x => x.id === e.line_id)) e.lb_per = p_lb_per;
     });

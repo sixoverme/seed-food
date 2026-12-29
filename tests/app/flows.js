@@ -279,34 +279,46 @@
     ok(/pet food · counted · 15 lb each · ≈45 lb/.test(view()), "and lands with its typed kind");
 
     await click('[data-usual="Bagels"]');
+    ok(!$("#itm") && /Bread & baked goods · 1\.25 lb each/.test(sheet()) && $("#qty") && $("#addLine"), "a common item asks only how many");
+    await click("#editLine");
     ok($("#itm").value === "Bagels" && $("#catChips .on")?.dataset.v === "bakery", "a common item chip fills in the line");
     await click('#howSeg [data-v="count"]');
     ok($("#unitSel").value === "pkg" && $("#perIn").value === "1.25", "with its usual container and weight");
     await typeIn("#qty", "20", "change");
     await click("#addLine");
 
+    let seen = null;
+    const realCamera = camera;
+    camera = (box, on) => { seen = on; };
+    const typeUpc = async v => { $("#upcIn").value = v; await enter("#upcIn"); };
     await click("[data-scan]");
-    ok(/Scan barcodes/.test(sheet()) && document.activeElement === $("#upcIn"), "Scan barcodes opens with the barcode box ready");
-    await typeIn("#scanQty", "12");
-    $("#upcIn").value = "0757528007544";
-    await enter("#upcIn");
-    ok(/Added 12 × Takis Fuego/.test(sheet()) && /12 packs takis/.test(view()), "a known barcode adds the count right away");
-    ok($("#scanQty").value === "1" && document.activeElement === $("#upcIn"), "the count resets and the box is ready for the next scan");
-    $("#upcIn").value = "0041220576463";
-    await enter("#upcIn");
-    await until(() => /Open Food Facts says/.test(sheet()));
+    ok(/Scan barcodes/.test(sheet()) && seen && document.activeElement === $("#upcIn") && $("#upcIn").inputMode === "none",
+      "Scan barcodes starts the camera, ready for a Bluetooth scanner too, with the keyboard down");
+    await seen("0757528007544");
+    ok(/Takis/.test(sheet()) && /Grocery food · 0\.62 lb each/.test(sheet()) && document.activeElement === $("#qty"), "a known barcode fills everything in and asks how many");
+    await typeIn("#qty", "12");
+    await click("#addLine");
+    ok(/Added 12 packs takis/.test(sheet()) && /12 packs takis/.test(view()) && $("#upcIn"), "adding it goes straight back to scanning");
+    await typeUpc("041220576463");
+    await until(() => /The label says/.test(sheet()));
     ok(/New barcode 0041220576463/.test(sheet()) && $("#itm").value === "Creamy peanut butter" && $("#perIn").value === "1",
       "a new barcode asks once, filled in from Open Food Facts");
-    ok($("#saveUpc").disabled, "it still needs a kind");
+    ok($("#addLine").disabled, "it still needs a kind");
     await click('#catChips [data-v="grocery"]');
-    await click("#saveUpc");
-    await until(() => /Added 1 × Store Brand/.test(sheet()));
+    await click("#addLine");
+    await until(() => /Added 1 pack creamy/.test(sheet()));
     const pIns = last(c => c.table === "products" && c.insert)?.insert;
-    ok(pIns?.upc === "0041220576463" && pIns.kind === "grocery" && pIns.lb_per === 1 && pIns.unit === "each", "Save remembers the barcode");
-    ok(/1 creamy peanut butter/.test(view()), "and adds it");
-    $("#upcIn").value = "12ab";
-    await enter("#upcIn");
+    ok(pIns?.upc === "0041220576463" && pIns.kind === "grocery" && pIns.lb_per === 1 && pIns.unit === "pkg", "adding it remembers the barcode");
+    await typeUpc("0041220576463");
+    await click("#fixUpc");
+    await typeIn("#packIn2", "2");
+    await click("#scanAgain");
+    ok($("#upcIn") && FAKE.products.at(-1).per_pack === null, "backing out of a fix changes nothing");
+    await typeUpc("12ab");
     ok(/doesn't look right/.test(toastText()), "a barcode with too few digits is caught");
+    ok(cleanUpc("04252614", "upc_e") === "0042100005264" && goodUpc("0042100005264") && !goodUpc("0042100005265") && cleanUpc("042100005264") === "0042100005264",
+      "short, 12-digit, and 13-digit barcodes come out as one number, and a misread fails its check digit");
+    camera = realCamera;
     closeSheet();
 
     await click('[data-del="1"]');
@@ -413,74 +425,41 @@
     ok(/out for delivery/.test(toastText()) && !/All sorted/.test(sheet()), "a refusal from the database shows as a message");
     closeSheet();
 
-    // ── count sheet ──
+    // ── learning items ──
 
-    const rowOf = name => draft.sheet.findIndex(r => r.item === name);
-    const putRow = async (name, n, per) => {
-      const i = rowOf(name);
-      if (n !== null) await typeIn(`[data-n="${i}"]`, n);
-      if (per !== null) await typeIn(`[data-per="${i}"]`, per);
-      return i;
-    };
     location.hash = "#intake";
     await until(() => /Who's it from/.test(view()));
     await click(`#donorHits [data-pick="${FAKE.D.hill}"]`);
     await click("#startIntake");
-    await click("[data-count]");
-    ok(document.querySelectorAll(".cnt-row [data-n]").length >= 21 && $("#cntSave").disabled, "the count sheet has a row for everything on the paper one");
-    ok(/Hill City Bakery/.test($("#changeDonor")?.textContent), "the count sheet shows who it's from");
-    await click("#changeDonor");
-    ok($("#donorQ").value === "Hill City Bakery" && /Back to the count sheet/.test(view()), "and they can change it from there");
-    await click("#startIntake");
-    const rollRow = await putRow("Dinner rolls/yeast rolls", "8", "24");
-    await putRow("Sliced loaf", "1", null);
-    await putRow("Bagels", "5", null);
-    ok(/14 packages · 192 pieces/.test(view()) && $("#cntSave").textContent === "Add 3 items", "it adds up packages and pieces as they type");
-    ok(/1\.25 lb a pack, from before/.test($(`#under${rowOf("Bagels")}`).textContent), "a pack weighed before brings its weight");
-    await putRow("Bagels", null, "10");
-    ok(/Add a pack's weight/.test($(`#under${rowOf("Bagels")}`).textContent), "but not for a different pack size");
-    await click(`[data-weigh="${rowOf("Bagels")}"]`);
-    ok($(`#sw${rowOf("Bagels")}U`).value === "oz", "a pack's weight starts in ounces, like the label");
-    await typeIn(`#sw${rowOf("Bagels")}`, "40");
-    const cakeRow = rowOf("Cake");
-    await typeIn(`[data-name="${cakeRow}"]`, "Brownies");
-    await putRow("Brownies", "12", "8 ct");
-    await putRow("Cookies", null, "18");
-    await click("#cntSave");
-    ok(/How many packages of Cookies/.test(toastText()) && !kept().lines.length, "a row with no package count is caught");
-    await putRow("Cookies", "lots", "18");
-    await click("#cntSave");
-    ok(/Type a number of packages for Cookies/.test(toastText()), "and so is a count that isn't a number");
-    await putRow("Cookies", "", "");
-    await click("#cntAdd");
-    const addedRow = draft.sheet.length - 1;
-    ok(document.activeElement === $(`[data-name="${addedRow}"]`), "＋ Add a row starts on its name");
-    await typeIn(`[data-n="${addedRow}"]`, "2");
-    await click("#cntSave");
-    ok(/Name that row/.test(toastText()), "an added row needs a name");
-    await typeIn(`[data-name="${addedRow}"]`, "Paper plates");
-    await typeIn(`[data-kind="${addedRow}"]`, "nonfood", "change");
-
-    draft = null;
-    await boot();
-    await until(() => $("#cntSave"));
-    ok($(`[data-n="${rollRow}"]`)?.value === "8" && $(`[data-name="${cakeRow}"]`).value === "Brownies", "a closed app comes back to the counts");
-    await click("#cntBack");
-    ok(/Back to the count sheet/.test(view()), "Back keeps the counts");
-    await click("[data-count]");
-    await click("#cntSave");
-    ok(kept().lines.length === 5 && !kept().sheet && /24 per pack, 192 in all · no weight yet/.test(view()), "Add puts every filled row on the intake at once");
-    ok(/12\.5 lb \+ 4 with no weight yet/.test(view()), "the total says how many have no weight");
-
-    await click("[data-count]");
-    await putRow("Muffins", "2", "6");
-    await click("#cntBack");
-    await click("#finishIntake");
-    ok($("#cntSave") && /aren't added yet/.test(toastText()), "Finish won't drop counts that were never added");
-    await putRow("Muffins", "", "");
-    await click("#cntBack");
+    const pill = (item, text = "") => [...document.querySelectorAll("#view [data-usual]")].find(x => x.dataset.usual === item && x.textContent.includes(text));
+    await click("[data-addline]");
+    await click('#howSeg [data-v="count"]');
+    await typeIn("#itm", "Dinner rolls");
+    await click('#catChips [data-v="bakery"]');
+    await typeIn("#unitSel", "pkg", "change");
+    await typeIn("#qty", "8");
+    await typeIn("#packIn2", "24");
+    ok(!$("#addLine").disabled && $("#addLine").textContent.trim() === "Add 8 packs", "a counted line needs no weight");
+    await click("#addLine");
+    ok(/24 per pack, 192 in all · no weight yet/.test(view()) && /24 per pack/.test(pill("Dinner rolls")?.textContent), "an item is a pill as soon as it's added, showing its details");
+    await click(pill("Dinner rolls"));
+    ok(/24 per pack/.test(sheet()) && document.activeElement === $("#qty") && !$("#catChips"), "tapping it waits on how many and nothing else");
+    await click("#editLine");
+    ok($("#itm").value === "Dinner rolls" && $("#catChips .on").dataset.v === "bakery" && $("#unitSel").value === "pkg" && $("#packIn2").value === "24"
+      && $("#howSeg .on").dataset.v === "count" && !$("#itmHits").children.length, "with every detail filled in, there to change");
+    await typeIn("#packIn2", "12");
+    await typeIn("#perInU", "oz", "change");
+    await typeIn("#perIn", "20");
+    await click("#addLine");
+    ok(pill("Dinner rolls", "24 per pack") && /1\.25 lb/.test(pill("Dinner rolls", "12 per pack").textContent), "another pack size gets its own pill, with its weight");
 
     await click("[data-addline]");
+    await typeIn("#itm", "apl");
+    ok(!$("#itmHits").children.length, "nothing learned matches a typo");
+    await typeIn("#itm", "app");
+    ok($("#itmHits").textContent.includes("Apples"), "typing shows learned items");
+    await click("#itmHits [data-usual=Apples]");
+    ok($("#howSeg .on").dataset.v === "weigh" && document.activeElement === $("#lbIn"), "food that comes in by weight opens on the scale");
     await click('#howSeg [data-v="count"]');
     await typeIn("#itm", "Popcorn");
     await click('#catChips [data-v="grocery"]');
@@ -490,8 +469,6 @@
     ok(/Use Weigh/.test(toastText()) && !$("#unitNew").value, "a weight isn't a container");
     await typeIn("#unitNew", "<i>sleeve");
     await typeIn("#qty", "3");
-    await typeIn("#packIn2", "6");
-    ok(!$("#addLine").disabled && $("#addLine").textContent.trim() === "Add 3 <i>sleeves", "a counted line needs no weight");
     await typeIn("#perInU", "lboz", "change");
     await typeIn("#perIn", "1");
     await typeIn("#perInOz", "8");
@@ -499,13 +476,20 @@
     await click("#addLine");
     await click("#finishIntake");
     await until(() => /Sort it/.test(view()));
-    const cl = Object.fromEntries(last(c => c.rpc === "save_intake").args.p_lines.map(l => [l.item, l]));
-    ok(cl["Dinner rolls/yeast rolls"].per_pack === 24 && cl["Dinner rolls/yeast rolls"].lb_per === null && cl["Sliced loaf"].per_pack === null, "counts save with no weight and no made-up one");
-    ok(cl.Bagels.lb_per === 2.5 && cl.Brownies.per_pack === 8 && cl["Paper plates"].kind === "nonfood" && cl.Popcorn.unit === "<i>sleeve" && cl.Popcorn.lb_per === 1.5,
-      "ounces go in as pounds, renamed and added rows keep their names");
+    const cl = last(c => c.rpc === "save_intake").args.p_lines;
+    ok(cl[0].per_pack === 24 && cl[0].lb_per === null && cl[1].lb_per === 1.25 && cl[2].unit === "<i>sleeve" && cl[2].lb_per === 1.5, "counts save with no made-up weight, and ounces go in as pounds");
     ok(!$("#view i:not(.bar i):not(.i)") && /<i>sleeves/.test(view()), "a typed container shows as text, never as page code");
 
-    await click(`[data-sort="${lineId("Dinner rolls/yeast rolls")}"]`);
+    location.hash = "#intake";
+    await until(() => /Who's it from/.test(view()));
+    await click(`#donorHits [data-pick="${FAKE.D.north}"]`);
+    await click("#startIntake");
+    ok(pill("Dinner rolls", "24 per pack") && pill("Popcorn"), "saved items stay learned, for every donor");
+    await click("#cancelIntake");
+
+    location.hash = "#sort";
+    await until(() => $(`[data-sort="${lineId("Dinner rolls")}"]`));
+    await click(`[data-sort="${lineId("Dinner rolls")}"]`);
     await typeIn("#partIn", "8");
     await click("#putBtn");
     await until(() => /All sorted/.test(sheet()));
@@ -517,15 +501,14 @@
     R = quickRange("all");
     location.hash = "#reports";
     await until(() => $("#addWeights"));
-    ok(/4 lines have no weight yet/.test(view()) && /packages in/.test(view()), "Reports counts packages and says what has no weight");
-    const rr = rowsOfIn().find(r => r[5].startsWith("Dinner rolls"));
-    ok(rr[8] === 8 && rr[10] === 24 && rr[11] === 192 && rr[12] === "" && rr[13] === "no weight yet", "the spreadsheet leaves its pounds blank, not zero");
+    ok(/1 line has no weight yet/.test(view()) && /packages in/.test(view()), "Reports counts packages and says what has no weight");
+    const rr = rowsOfIn().find(r => r[5] === "Dinner rolls" && r[10] === 24);
+    ok(rr[8] === 8 && rr[11] === 192 && rr[12] === "" && rr[13] === "no weight yet", "the spreadsheet leaves its pounds blank, not zero");
     await click("#addWeights");
-    const uw = [...document.querySelectorAll("#sheet .line")].findIndex(x => /Dinner rolls/.test(x.textContent));
-    await typeIn(`#uw${uw}`, "24");
-    await click(`[data-uw="${uw}"]`);
-    await until(() => /3 lines have no weight yet/.test(view()));
-    ok(FAKE.lines.find(l => /^Dinner rolls/.test(l.item)).lb_per === 1.5 && FAKE.events.filter(e => /^Dinner rolls/.test(e.item)).every(e => e.lb_per === 1.5),
+    await typeIn("#uw0", "24");
+    await click('[data-uw="0"]');
+    await until(() => !/no weight yet/.test(view()));
+    ok(FAKE.lines.find(l => l.per_pack === 24).lb_per === 1.5 && FAKE.events.filter(e => e.item === "Dinner rolls").every(e => e.lb_per === 1.5),
       "adding a weight fills in the line and where the food went");
     closeSheet();
 

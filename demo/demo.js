@@ -10,6 +10,7 @@
       background: var(--ink); color: #fff; font: 700 14px/34px "Atkinson Hyperlegible", system-ui, sans-serif;
       text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 10px;
     }
+    .demo-strip button { border: 0; background: none; color: #fff; font: inherit; text-decoration: underline; padding: 0 6px; cursor: pointer; }
     .top { top: 34px; }
     .demo-who .btn { margin-top: 8px; }
     @media (min-width: 900px) {
@@ -20,8 +21,13 @@
 
   const strip = document.createElement("div");
   strip.className = "demo-strip";
-  strip.textContent = "Demo with made-up data. Nothing is saved.";
+  strip.innerHTML = `Demo. Saved only on this device. <button id="demoReset">Start over</button>`;
   document.body.prepend(strip);
+  document.querySelector("#demoReset").onclick = () => {
+    window.DEMO_RESET = true;
+    Object.keys(localStorage).filter(k => k.startsWith("seed.")).forEach(k => localStorage.removeItem(k));
+    location.replace(location.pathname);
+  };
 
   const ACCOUNTS = [
     ["eliz@example.com", "adminpass", "Elizabeth, admin"],
@@ -37,7 +43,7 @@
     card.className = "card demo-who";
     card.style.marginTop = "16px";
     card.innerHTML = `<div class="nm">Try it as</div>
-      <p class="small muted" style="margin:2px 0 0">A reload starts the made-up data over.</p>
+      <p class="small muted" style="margin:2px 0 0">The data is made up. Don't log real food here.</p>
       ${ACCOUNTS.map(([, , who], i) => `<button class="btn alt" data-demo="${i}">${who}</button>`).join("")}`;
     form.after(card);
     card.querySelectorAll("[data-demo]").forEach(b => b.onclick = () => {

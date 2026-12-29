@@ -162,46 +162,42 @@ function spotSheet(sp) {
 
 // ── client pickup ───────────────────────────────────────────────────────────
 
-// Scan what a client takes. A Bluetooth or USB scanner types into the box.
-// Food logged without a barcode can't be scanned out, so the next count
-// catches it.
+// Scan what a client takes, one at a time. Food logged without a barcode can't
+// be scanned out, so the next count catches it.
 
 function pickupSheet() {
   const taken = [];
-  const draw = (b, msg = "") => {
-    b.innerHTML = `<h1>Client pickup</h1>
-      <p class="sub">Scan what they take. Skip it if the line's long. The counts catch up the next time someone counts the spot.</p>
-      <label class="f" for="outIn">Barcode</label>
-      <input class="t" id="outIn" inputmode="numeric" placeholder="scan, or type the numbers and press Enter" autocomplete="off">
-      <p class="${msg ? "err" : "small muted"}" style="margin:6px 2px 10px">${msg ? esc(msg) : "A Bluetooth or USB scanner types here."}</p>
-      <div class="card" style="padding:4px 14px">${taken.length ? taken.map(t => `<div class="line"><div class="grow nm">${esc(t.item)}</div><span class="small muted">${esc(t.from)}</span></div>`).join("")
+  const rest = (b, msg = "") => {
+    $("#outRest", b).innerHTML = `${msg ? `<p class="err" style="margin:6px 2px 10px">${esc(msg)}</p>` : ""}
+      <div class="card" style="padding:4px 14px;margin-top:10px">${taken.length ? taken.map(t => `<div class="line"><div class="grow nm">${esc(t.item)}</div><span class="small muted">${esc(t.from)}</span></div>`).join("")
         : `<div class="empty">Nothing scanned yet.</div>`}</div>
       <button class="btn" id="doneOut" style="margin-top:8px">Done · ${taken.length} item${taken.length === 1 ? "" : "s"}</button>`;
-    const inp = $("#outIn", b);
-    inp.onkeydown = async e => {
-      if (e.key !== "Enter") return;
-      e.preventDefault();
-      const upc = inp.value.replace(/\D/g, "");
-      if (!/^\d{8,14}$/.test(upc)) return draw(b, "That barcode doesn't look right. Scan it again.");
-      const p = await product(upc);
-      if (p === undefined) return draw(b, "Can't reach Seed. Check your signal.");
-      if (!p) return draw(b, "Seed hasn't logged that barcode. The next count catches it.");
-      const where = food.stock
-        .filter(s => s.place === "spot" && s.key === p.item.trim().toLowerCase() && s.unit === p.unit && Number(s.amt) >= 1)
-        .sort((a, c) => Number(c.amt) - Number(a.amt))[0];
-      if (!where) return draw(b, `No ${p.item} on any shelf count. The next count catches it.`);
-      const { error } = await sb.rpc("scan_out", { p_spot: where.place_id, p_item: where.item, p_unit: where.unit, p_amt: 1 });
-      if (error) return draw(b, why(error));
-      taken.unshift({ item: where.item, from: spotById(where.place_id)?.name ?? "" });
-      await reload(["stock"]);
-      draw(b);
-    };
     $("#doneOut", b).onclick = () => {
       closeSheet();
       if (taken.length) toast(`${taken.length} item${taken.length === 1 ? "" : "s"} out`);
       if (location.hash === "#store") drawStore();
     };
-    inp.focus();
+  };
+  const draw = b => {
+    b.innerHTML = `<h1>Client pickup</h1>
+      <p class="sub">Scan what they take. Skip it if the line's long. The counts catch up the next time someone counts the spot.</p>
+      ${scanBox("outIn")}<div id="outRest"></div>`;
+    rest(b);
+    bindScan(b, "outIn", async upc => {
+      const p = await product(upc);
+      if (p === undefined) return rest(b, "Can't reach Seed. Check your signal.");
+      if (!p) return rest(b, "Seed hasn't logged that barcode. The next count catches it.");
+      const where = food.stock
+        .filter(s => s.place === "spot" && s.key === p.item.trim().toLowerCase() && s.unit === p.unit && Number(s.amt) >= 1)
+        .sort((a, c) => Number(c.amt) - Number(a.amt))[0];
+      if (!where) return rest(b, `No ${p.item} on any shelf count. The next count catches it.`);
+      const { error } = await sb.rpc("scan_out", { p_spot: where.place_id, p_item: where.item, p_unit: where.unit, p_amt: 1 });
+      if (error) return rest(b, why(error));
+      taken.unshift({ item: where.item, from: spotById(where.place_id)?.name ?? "" });
+      await reload(["stock"]);
+      if (b.contains($("#outRest"))) rest(b);
+    });
+    $("#outIn", b).focus();
   };
   openSheet("", b => draw(b));
 }

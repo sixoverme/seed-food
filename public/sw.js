@@ -1,9 +1,10 @@
 // Keeps the app's own files so Seed opens with no signal. Calls to Supabase
 // always go to the network. Bump SHELL when the file list changes.
 
-const SHELL = "seed-shell-v5";
+const SHELL = "seed-shell-v6";
 const FILES = [
-  "/", "/style.css", "/intake.js", "/fridges.js", "/store.js", "/reports.js", "/app.js", "/config.js", "/vendor/supabase-2.117.2.js",
+  "/", "/style.css", "/scan.js", "/intake.js", "/fridges.js", "/store.js", "/reports.js", "/app.js", "/config.js", "/vendor/supabase-2.117.2.js",
+  "/vendor/barcode-detector-3.2.6.js", "/vendor/zxing-reader-3.1.9.wasm",
   "/manifest.webmanifest", "/icon.svg", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png",
 ];
 

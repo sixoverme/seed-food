@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 
-# Runs every test, all four parts at once. The SQL rules in PGlite, the claim
+# Runs every test, all five parts at once. The SQL rules in PGlite, the claim
 # function in Deno against a fake API, and the real app in headless Chrome
-# against a fake Supabase.
+# against a fake Supabase, and the barcode scanner on a fake camera.
 # Nothing here reaches a real Supabase project.
 
 set -euo pipefail
@@ -20,6 +20,7 @@ for m in "$ROOT"/supabase/migrations/*.sql; do cat "$m"; echo; done > "$MIG"
 node test.mjs "$MIG" > "$LOGS/sql" 2>&1 & SQL=$!
 node food.mjs "$MIG" > "$LOGS/food" 2>&1 & FOOD=$!
 node "$T/functions.mjs" "$ROOT" > "$LOGS/claim" 2>&1 & CLAIM=$!
+python3 "$T/app/camera.py" "$ROOT" > "$LOGS/camera" 2>&1 & CAMERA=$!
 
 WEB="$(mktemp -d)"
 PROF="$(mktemp -d)"
@@ -39,10 +40,12 @@ res="$(google-chrome --headless=new --disable-gpu --no-sandbox --user-data-dir="
 wait $SQL || fail=1
 wait $FOOD || fail=1
 wait $CLAIM || fail=1
+wait $CAMERA || fail=1
 echo "== SQL rules"; cat "$LOGS/sql"
 echo "== Food rules"; cat "$LOGS/food"
 echo "== Claim function"; cat "$LOGS/claim"
 echo "== App in Chrome"; echo "$res"
+echo "== Camera"; cat "$LOGS/camera"
 echo "$res" | grep -q "^FAIL" && fail=1
 
 echo

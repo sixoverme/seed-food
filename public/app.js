@@ -43,6 +43,7 @@ function openSheet(html, after) {
 }
 
 function closeSheet() {
+  camOff();
   $("#sheetBg").classList.remove("show");
   $("#sheet").classList.remove("show");
 }

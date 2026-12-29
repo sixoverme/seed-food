@@ -138,7 +138,8 @@ create table products (
   kind        text not null check (is_kind(kind)),
   other_kind  text check (length(other_kind) <= 40),
   unit        text not null default 'each' check (unit <> 'lb'),
-  lb_per      numeric not null check (lb_per > 0),
+  per_pack    numeric check (per_pack > 0),
+  lb_per      numeric check (lb_per > 0),
   found       text check (length(found) <= 200),
   created_by  uuid references people (id) on delete set null,
   created_at  timestamptz not null default now()
@@ -322,7 +323,7 @@ grant select on lines to authenticated;
 alter table products enable row level security;
 create policy products_staff on products for all using (is_staff()) with check (is_staff());
 revoke all on products from anon, authenticated;
-grant select, insert, update (item, kind, other_kind, unit, lb_per, found) on products to authenticated;
+grant select, insert, update (item, kind, other_kind, unit, per_pack, lb_per, found) on products to authenticated;
 
 alter table spots enable row level security;
 create policy spots_staff on spots for all using (is_staff()) with check (is_staff());
@@ -469,6 +470,8 @@ begin
   update lines set lb_per = p_lb_per
    where lb_per is null and lower(item) = lower(l.item) and unit = l.unit and per_pack is not distinct from l.per_pack;
   get diagnostics n = row_count;
+  update products set lb_per = p_lb_per
+   where lb_per is null and lower(item) = lower(l.item) and unit = l.unit and per_pack is not distinct from l.per_pack;
   update events e set lb_per = x.lb_per from lines x
    where x.id = e.line_id and e.lb_per is null and x.lb_per is not null;
   update events set lb_per = p_lb_per

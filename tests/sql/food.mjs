@@ -314,6 +314,7 @@ ok((await q(`select * from food_in`)).length === 0 && (await q(`select * from le
 // ── food nobody has weighed yet ─────────────────────────────────────────────
 
 await as("authenticated", marcus);
+await q(`insert into products (upc, item, kind, unit, per_pack) values ('0036000291452', 'Dinner rolls', 'bakery', 'pkg', 24)`);
 await save("2026-11-06", bimbo, [
   { item: "Dinner rolls", kind: "bakery", how: "count", qty: 8, unit: "pkg", per_pack: 24, lb_per: null },
   { item: "Dinner rolls", kind: "bakery", how: "count", qty: 2, unit: "pkg", per_pack: 12, lb_per: null },
@@ -344,6 +345,7 @@ ok(/crew/.test((await err(`select set_weight($1, 1.5)`, [roll[0].id])) ?? ""), "
 await as("authenticated", marcus);
 ok(/what one weighs/.test((await err(`select set_weight($1, 0)`, [roll[0].id])) ?? ""), "a weight has to be more than zero");
 ok((await one(`select set_weight($1, 1.5) as c`, [roll[0].id])).c === 1, "adding a weight fills in the same item in the same pack size");
+ok(n((await one(`select lb_per from products where upc = '0036000291452'`)).lb_per) === 1.5, "and its barcode");
 ok(n((await rolls())[0].lb) === 12 && n((await rolls())[0].lb_to_store) === 4.5 && (await rolls())[1].lb === null, "its pounds show up, and other pack sizes wait for theirs");
 ok(n((await one(`select lb from drops where id = $1`, [drop2])).lb) === 7.5, "a drop that already happened gets its pounds");
 ok(n((await one(`select lb from stock where place = 'spot' and key = 'dinner rolls'`)).lb) === 6, "on a shelf with both, the unweighed packs borrow the known weight");

@@ -243,8 +243,9 @@ const donorName = d => d ? d.org?.trim() || d.contact?.trim() || "Someone" : "No
 
 const waitingRows = () => food.waiting.map(w => ({ lb: w.lb_per ? Math.max(0, w.amt_left) * w.lb_per : null }));
 
-// Every item Seed has logged, with its latest kind, container and pack count,
-// the latest weight for each kind of pack, and how often each donor brings it.
+// What the app has learned: every item ever logged, including on the intake in
+// progress. packs holds each way it comes in (packs of 10, packs of 6, by
+// weight) with its latest details, how often, and which donors bring it.
 
 const packKey = (unit, per) => `${unit}|${per ? Number(per) : ""}`;
 const knownLb = (item, unit, per) => catalog().get(item.trim().toLowerCase())?.weights[packKey(unit, per)] ?? null;
@@ -253,25 +254,55 @@ function catalog() {
   if (catalog.cache) return catalog.cache;
   const donorOf = Object.fromEntries(food.intakes.map(i => [i.id, i.donor_id]));
   const m = new Map();
-  for (const l of [...food.lines].sort((a, b) => a.id - b.id)) {
+  const now = (draft?.lines ?? []).map(l => ({ ...l, donor: draft.donor }));
+  for (const [at, l] of [...[...food.lines].sort((a, b) => a.id - b.id), ...now].entries()) {
     const k = l.item.trim().toLowerCase();
-    const e = m.get(k) ?? { n: 0, donors: {}, weights: {} };
+    const e = m.get(k) ?? { weights: {}, packs: new Map() };
     Object.assign(e, { item: l.item.trim(), kind: l.kind, other_kind: l.other_kind ?? "", unit: l.unit, per_pack: l.per_pack ? Number(l.per_pack) : null });
     if (l.lb_per && l.unit !== "lb") e.weights[packKey(l.unit, l.per_pack)] = Number(l.lb_per);
-    e.n++;
-    const d = donorOf[l.intake_id] ?? "-";
-    e.donors[d] = (e.donors[d] ?? 0) + 1;
+    const pk = packKey(l.unit, l.per_pack);
+    const p = e.packs.get(pk) ?? { n: 0, donors: {} };
+    Object.assign(p, { key: pk, item: e.item, kind: e.kind, other_kind: e.other_kind, how: l.unit === "lb" ? "weigh" : "count",
+      unit: e.unit, per_pack: e.per_pack, lb_per: e.weights[pk] ?? null, at });
+    p.n++;
+    const d = l.donor ?? donorOf[l.intake_id] ?? "-";
+    p.donors[d] = (p.donors[d] ?? 0) + 1;
+    e.packs.set(pk, p);
     m.set(k, e);
   }
   return (catalog.cache = m);
 }
 
+const allPacks = () => [...catalog().values()].flatMap(e => [...e.packs.values()]);
+
 function usualFor(donorId) {
-  const all = [...catalog().values()];
-  const mine = all.filter(e => e.donors[donorId]).sort((a, b) => b.donors[donorId] - a.donors[donorId]).slice(0, 10);
-  const rest = all.filter(e => !e.donors[donorId]).sort((a, b) => b.n - a.n).slice(0, 10 - mine.length);
+  const all = allPacks();
+  const mine = all.filter(e => e.donors[donorId]).sort((a, b) => b.donors[donorId] - a.donors[donorId] || b.at - a.at).slice(0, 24);
+  const rest = all.filter(e => !e.donors[donorId]).sort((a, b) => b.n - a.n || b.at - a.at).slice(0, 12);
   return { mine, rest };
 }
+
+// Learned items that match what's typed. The donor's usual ones come first.
+
+function learnedHits(q) {
+  const t = q.trim().toLowerCase();
+  const { mine, rest } = usualFor(draft?.donor);
+  if (!t) return [...mine, ...rest].slice(0, 6);
+  const d = draft?.donor;
+  return allPacks().filter(p => p.item.toLowerCase().includes(t))
+    .sort((a, b) => b.item.toLowerCase().startsWith(t) - a.item.toLowerCase().startsWith(t) || (b.donors[d] ?? 0) - (a.donors[d] ?? 0) || b.n - a.n).slice(0, 6);
+}
+
+// A pill shows what it fills in.
+
+function packPill(p) {
+  const bits = p.how === "weigh" ? ["by weight"]
+    : [p.per_pack ? `${fmt(p.per_pack)} per ${unitWord(p.unit, 1)}` : p.unit === "each" ? "" : unitWord(p.unit, 1), p.lb_per ? `${fmt2(p.lb_per)} lb` : ""];
+  return `<button data-usual="${esc(p.item)}" data-pack="${esc(p.key)}">${esc(p.item)}<small>${esc(bits.filter(Boolean).join(" · ") || "each")}</small></button>`;
+}
+
+const packOf = x => catalog().get(x.dataset.usual.toLowerCase()).packs.get(x.dataset.pack);
+const pillFill = p => ({ ...prefill({ ...p, weights: { [p.key]: p.lb_per } }), how: p.how });
 
 // What a usual item or a typed name fills into a new line.
 
@@ -292,7 +323,10 @@ let lineDraft = null;
 const pick = { q: "", donor: null, date: "", changing: false };
 
 const draftKey = () => `seed.intake.${state.me.id}`;
-const saveDraft = () => draft ? store.set(draftKey(), draft) : store.del(draftKey());
+const saveDraft = () => {
+  catalog.cache = null;
+  return draft ? store.set(draftKey(), draft) : store.del(draftKey());
+};
 
 function strip(on) {
   const n = food.waiting.length;
@@ -317,7 +351,6 @@ async function intake() {
 }
 
 function drawIntake(first) {
-  if (draft?.onSheet && draft.sheet && !pick.changing) return (first ? show : paint)(countSheet(), bindSheet);
   const html = wide() ? intakeDesk() : !draft || pick.changing ? intakeStart() : intakePhone();
   (first ? show : paint)(html, bindIntake);
 }
@@ -368,7 +401,7 @@ function intakeStart() {
     <label class="f" for="intakeDate">Date</label>
     <input class="t" type="date" id="intakeDate" max="${todayIso()}" value="${pick.date || todayIso()}">
     <p class="small muted" style="margin:6px 2px 0">Logging an older drop-off? Change the date.</p>
-    <div style="margin-top:14px"><button class="btn" id="startIntake" ${pick.donor ? "" : "disabled"}>${draft?.onSheet ? "Back to the count sheet" : draft ? "Back to the items" : "Start logging items"}</button></div>
+    <div style="margin-top:14px"><button class="btn" id="startIntake" ${pick.donor ? "" : "disabled"}>${draft ? "Back to the items" : "Start logging items"}</button></div>
   </div>`;
 }
 
@@ -387,8 +420,6 @@ function intakeButtons() {
     <button class="btn" id="finishIntake" ${draft.lines.length ? "" : "disabled"}>Finish and sort</button>
   </div>`;
 }
-
-const sheetBtn = () => `<button class="btn" data-count>${sheetUsed().length ? "Back to the count sheet" : "Count sheet"}</button>`;
 
 // Phone: who the food is from stays at the top of every intake screen, with
 // what Seed has on file for them. Tapping it changes the donor or date.
@@ -420,9 +451,8 @@ function intakePhone() {
   <h1>Intake</h1>
   ${fromCard()}
   <p class="sub">Log what came in. You'll sort it into the store, fridge boxes, and compost after.</p>
-  ${sheetBtn()}
-  <div class="btns" style="margin-top:8px">
-    <button class="btn alt" data-scan>Scan barcodes</button>
+  <div class="btns">
+    <button class="btn" data-scan>Scan barcodes</button>
     <button class="btn alt" data-addline>＋ One item</button>
   </div>
   ${usualChips()}
@@ -433,9 +463,8 @@ function intakePhone() {
 
 function usualChips() {
   const u = usualFor(draft.donor);
-  const chip = e => `<button data-usual="${esc(e.item)}">${esc(e.item)}</button>`;
-  return `${u.mine.length ? `<h2>Usual from ${esc(donorName(donorById(draft.donor)))}</h2><div class="chips">${u.mine.map(chip).join("")}</div>` : ""}
-    ${u.rest.length ? `<h2>${u.mine.length ? "Other common items" : "Common items"}</h2><div class="chips">${u.rest.map(chip).join("")}</div>` : ""}`;
+  return `${u.mine.length ? `<h2>Usual from ${esc(donorName(donorById(draft.donor)))}</h2><div class="chips usual">${u.mine.map(packPill).join("")}</div>` : ""}
+    ${u.rest.length ? `<h2>${u.mine.length ? "Other common items" : "Common items"}</h2><div class="chips usual">${u.rest.map(packPill).join("")}</div>` : ""}`;
 }
 
 // Laptop: one page. Pick the donor at the top, add lines in the band below,
@@ -461,7 +490,6 @@ function intakeDesk() {
 
   return head + `
   <div class="desk-intake">
-    <div class="acts" style="margin-bottom:12px">${sheetBtn()}</div>
     <div class="card"><div id="lineForm"></div></div>
     <div class="desk-split"><section>${usualChips()}</section><section>
       <h2>This drop-off · ${lbNote(lineLbs(draft.lines))}</h2>
@@ -530,17 +558,15 @@ function bindIntake(v) {
   });
   bindFrom(v);
 
-  $("[data-count]", v)?.addEventListener("click", openCountSheet);
   $("[data-addline]", v)?.addEventListener("click", () => lineSheet());
   $("[data-scan]", v)?.addEventListener("click", () => lineSheet({ how: "scan" }));
   const lf = $("#lineForm", v);
   if (lf) lineForm(lf, (lineDraft ??= newLine()), false);
 
   v.querySelectorAll("[data-usual]").forEach(x => x.onclick = () => {
-    const pre = prefill(catalog().get(x.dataset.usual.toLowerCase()));
+    const pre = pillFill(packOf(x));
     if (!lf) return lineSheet(pre);
-    const how = lineDraft.how === "scan" ? usualHow() : lineDraft.how;
-    lineDraft = newLine({ ...pre, how, focus: how === "weigh" ? "#lbIn" : "#qty" });
+    lineDraft = newLine({ ...pre, focus: pre.how === "weigh" ? "#lbIn" : "#qty" });
     drawIntake();
   });
   v.querySelectorAll("[data-del]").forEach(x => x.onclick = () => {
@@ -559,7 +585,7 @@ function endIntake() {
 }
 
 function cancelIntake() {
-  const n = draft.lines.length + sheetUsed().length;
+  const n = draft.lines.length;
   if (!n) { endIntake(); return drawIntake(true); }
   openSheet(`<h1>Throw out this intake?</h1>
     <p class="sub">The ${n} line${n === 1 ? "" : "s"} you logged go away. Nothing was saved yet.</p>
@@ -570,10 +596,6 @@ function cancelIntake() {
 }
 
 async function finishIntake(btn) {
-  if (sheetUsed().length) {
-    openCountSheet();
-    return toast("These counts aren't added yet. Add them, or clear them.");
-  }
   busy(btn, "Saving…");
   const lines = draft.lines.map(l => ({
     item: l.item, kind: l.kind, other_kind: l.kind === "other" ? l.other_kind : null,
@@ -591,167 +613,9 @@ async function finishIntake(btn) {
 }
 
 
-// ── count sheet ─────────────────────────────────────────────────────────────
-
-// The paper sheet from the bread table on one screen: how many packages, and
-// how many in each. Blank rows are skipped. Names can be changed, like
-// crossing out Cake and writing Brownies.
-
-const PAPER = [
-  "Dinner rolls/yeast rolls", "Sub rolls", "Ciabatta rolls", "Italian/French/baguette", "Sliced loaf",
-  "Artisan/specialty", "Croissants", "Bagels", "Hot dog buns", "Hamburger buns", "English muffins", "Sandwich bread",
-  "Muffins", "Tortillas", "Pita/naan", "Single-serve pastry", "Turnovers", "Cookies", "Cupcakes", "Cake", "Various/mixed",
-];
-
-const sheetRow = (item, more) => ({ item, kind: "bakery", other_kind: "", n: "", per: "", W: null, ...more });
-
-// Baked goods they've logged by the pack before get a row too.
-
-function newSheet() {
-  const have = new Set(PAPER.map(x => x.toLowerCase()));
-  const more = [...catalog().values()].filter(e => e.kind === "bakery" && e.unit === "pkg" && !have.has(e.item.toLowerCase()));
-  return [...PAPER, ...more.map(e => e.item)].map(item => sheetRow(item));
-}
-
-// "12", "12ct", or "12 pack". null = blank, NaN = not a count.
-
-function countOf(t) {
-  if (!String(t).trim()) return null;
-  const m = String(t).trim().match(/^(\d+(?:\.\d+)?)\s*(?:ct|count|pk|packs?|pkgs?)?\.?$/i);
-  return m && +m[1] > 0 ? +m[1] : NaN;
-}
-
-const rowUsed = r => !!(r.n.trim() || r.per.trim() || (r.W && !blankW(r.W)));
-const sheetUsed = () => (draft?.sheet ?? []).filter(rowUsed);
-
-// What one pack weighs: typed here, or known from before.
-
-function rowLb(r) {
-  if (r.W) return blankW(r.W) ? null : toLb(r.W, 4);
-  return knownLb(r.item, "pkg", countOf(r.per) || null);
-}
-
-function sheetTotals() {
-  const rows = draft.sheet.filter(r => countOf(r.n) > 0);
-  const packs = rows.reduce((a, r) => a + countOf(r.n), 0);
-  const pieces = rows.reduce((a, r) => a + countOf(r.n) * (countOf(r.per) || 0), 0);
-  return { rows, text: rows.length ? `${fmt(packs)} package${packs === 1 ? "" : "s"}${pieces ? ` · ${fmt(pieces)} pieces` : ""}` : "Nothing counted yet." };
-}
-
-const sheetAddText = n => n ? `Add ${n} item${n === 1 ? "" : "s"}` : "Add items";
-
-function sheetUnder(r, i) {
-  const kind = r.added ? `<select class="t" data-kind="${i}" aria-label="Kind of food">${Object.entries(KIND).filter(([k]) => k !== "other").map(([k, c]) =>
-    `<option value="${k}" ${r.kind === k ? "selected" : ""}>${c.label}</option>`).join("")}</select>` : "";
-  if (!rowUsed(r)) return kind;
-  if (r.W) return `${kind}<span class="small muted">1 pack weighs</span>${weightBox(`sw${i}`, r.W)}`;
-  const lb = rowLb(r);
-  return `${kind}<button class="link small" data-weigh="${i}">${lb ? `${fmt2(lb)} lb a pack, from before · change` : "＋ Add a pack's weight"}</button>`;
-}
-
-function countSheet() {
-  const t = sheetTotals();
-  return `${strip("intake")}
-  <h1>Count sheet</h1>
-  ${wide() ? "" : fromCard()}
-  <p class="sub">${wide() ? `${esc(donorName(donorById(draft.donor)))} · ${fmtDate(draft.date)} · fill` : "Fill"} in what came and skip the rest. Tap a name to change it.</p>
-  <div class="card cnt">
-    <div class="cnt-row cnt-head"><span>Item</span><span>Packs</span><span>Per pack</span></div>
-    ${draft.sheet.map((r, i) => `<div class="cnt-row">
-      <input class="cnt-name" data-name="${i}" maxlength="80" value="${esc(r.item)}" placeholder="what is it?" aria-label="Item name" ${r.added ? 'list="cntlist"' : ""} autocomplete="off">
-      <input class="t" data-n="${i}" inputmode="decimal" value="${esc(r.n)}" aria-label="Packages of ${esc(r.item)}" autocomplete="off">
-      <input class="t" data-per="${i}" inputmode="decimal" value="${esc(r.per)}" aria-label="How many ${esc(r.item)} per pack" autocomplete="off">
-      <div class="cnt-under" id="under${i}">${sheetUnder(r, i)}</div></div>`).join("")}
-    <datalist id="cntlist">${[...catalog().values()].map(e => `<option value="${esc(e.item)}">`).join("")}</datalist>
-    <button class="btn alt slim" id="cntAdd" style="margin-top:10px">＋ Add a row</button>
-  </div>
-  <div class="cnt-foot"><div class="small" id="cntTotal"><b>${t.text}</b></div>
-    <div class="btns"><button class="btn alt" id="cntBack">Back</button>
-    <button class="btn" id="cntSave" ${t.rows.length ? "" : "disabled"}>${sheetAddText(t.rows.length)}</button></div></div>`;
-}
-
-function bindSheet(v) {
-  bindFrom(v);
-  const rows = draft.sheet;
-  const totals = () => {
-    const t = sheetTotals();
-    $("#cntTotal b", v).textContent = t.text;
-    $("#cntSave", v).textContent = sheetAddText(t.rows.length);
-    $("#cntSave", v).disabled = !draft.sheet.some(rowUsed);
-    saveDraft();
-  };
-  const under = i => {
-    const box = $(`#under${i}`, v);
-    const r = rows[i];
-    box.innerHTML = sheetUnder(r, i);
-    $("[data-weigh]", box)?.addEventListener("click", () => {
-      r.W = newW(rowLb(r) ?? 0, "oz");
-      under(i);
-      saveDraft();
-      $(`#sw${i}`, box).focus();
-    });
-    const k = $("[data-kind]", box);
-    if (k) k.onchange = () => { r.kind = k.value; saveDraft(); };
-    if (rowUsed(r) && r.W) bindWeight(box, `sw${i}`, r.W, { input: totals, redraw: () => { under(i); totals(); } });
-  };
-  const boxes = [...v.querySelectorAll("[data-n], [data-per]")];
-  const wire = (attr, key) => v.querySelectorAll(`[data-${attr}]`).forEach(x => {
-    const i = +x.dataset[attr];
-    x.oninput = () => { rows[i][key] = x.value; if (!rows[i].W) under(i); totals(); };
-  });
-  wire("name", "item");
-  wire("n", "n");
-  wire("per", "per");
-  boxes.forEach((x, j) => x.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); boxes[j + 1]?.focus(); } });
-  rows.forEach((r, i) => under(i));
-
-  $("#cntAdd", v).onclick = () => {
-    rows.push(sheetRow("", { added: true }));
-    saveDraft();
-    drawIntake();
-    $(`[data-name="${rows.length - 1}"]`).focus();
-  };
-  $("#cntBack", v).onclick = () => {
-    draft.onSheet = false;
-    if (!sheetUsed().length) delete draft.sheet;
-    saveDraft();
-    drawIntake(true);
-  };
-  $("#cntSave", v).onclick = () => {
-    const stop = (i, attr, msg) => { toast(msg); $(`[data-${attr}="${i}"]`, v).focus(); };
-    const lines = [];
-    for (const [i, r] of rows.entries()) {
-      if (!rowUsed(r)) continue;
-      const item = r.item.trim(), n = countOf(r.n), per = countOf(r.per);
-      if (!item) return stop(i, "name", "Name that row first.");
-      if (n === null) return stop(i, "n", `How many packages of ${item}?`);
-      if (Number.isNaN(n)) return stop(i, "n", `Type a number of packages for ${item}.`);
-      if (Number.isNaN(per)) return stop(i, "per", `Type how many ${item} are in a pack, or leave it blank.`);
-      const lb = rowLb(r);
-      if (lb !== null && !(lb > 0)) { toast(`Check the weight for ${item}.`); return $(`#sw${i}`, v).focus(); }
-      lines.push({ item, kind: r.kind, how: "count", qty: n, unit: "pkg", per_pack: per, lb_per: lb });
-    }
-    if (!lines.length) return;
-    draft.lines.push(...lines);
-    draft.onSheet = false;
-    delete draft.sheet;
-    saveDraft();
-    toast(`Added ${lines.length} item${lines.length === 1 ? "" : "s"}`);
-    drawIntake(true);
-  };
-}
-
-function openCountSheet() {
-  draft.sheet ??= newSheet();
-  draft.onSheet = true;
-  saveDraft();
-  drawIntake(true);
-}
-
-
 // ── one line ────────────────────────────────────────────────────────────────
 
-// Scan: set how many, then scan one. Count: how many, with how many per pack
+// Scan: point the camera at a barcode, then say how many. Count: how many, with how many per pack
 // and what one weighs if they know. Weigh: the whole lot on the scale. The form
 // opens on whichever of Count or Weigh this phone used last.
 //
@@ -767,7 +631,7 @@ function newLine(pre = {}) {
 // A Bluetooth scanner types into whatever has it.
 
 function lineSheet(pre = {}) {
-  const L = newLine(pre);
+  const L = newLine({ ...pre, quick: !!pre.item, from: pre.item });
   L.focus = L.how === "scan" ? "#upcIn" : L.item ? (L.how === "weigh" ? "#lbIn" : "#qty") : "#itm";
   openSheet("", b => lineForm(b, L, true));
 }
@@ -782,76 +646,121 @@ function addLine(line) {
 // except while scanning.
 
 function lineForm(box, L, inSheet) {
-  const cat = catalog();
+  let cat = catalog();
   const total = () => L.how === "weigh" ? toLb(L.lot) || 0 : (+L.qty || 0) * (toLb(L.one, 4) || 0);
   const kindOk = () => L.kind && (L.kind !== "other" || L.other_kind.trim());
   const perOk = () => L.unit === "each" || !String(L.per_pack).trim() || +L.per_pack > 0;
   const oneOk = () => blankW(L.one) || toLb(L.one, 4) > 0;
   const ready = () => L.item && kindOk()
-    && (L.newUpc ? toLb(L.one, 4) > 0 : L.how === "weigh" ? total() > 0 : +L.qty > 0 && L.unit.trim() && perOk() && oneOk());
-  const addText = () => L.how === "weigh" ? `Add ${fmt(total())} lb` : total() ? `Add ≈${fmt(total())} lb` : `Add ${amtText(L.unit, +L.qty || 0)}`;
+    && (L.how === "weigh" ? total() > 0 : +L.qty > 0 && L.unit.trim() && perOk() && oneOk());
+  const addText = () => L.newUpc ? `Save and add ${amtText(L.unit, +L.qty || 0)}` : L.how === "weigh" ? `Add ${fmt(total())} lb` : total() ? `Add ≈${fmt(total())} lb` : `Add ${amtText(L.unit, +L.qty || 0)}`;
 
   // The weight they logged before for this item in this package. Leaves a
   // typed weight alone.
 
   const refill = () => { if (!L.one.typed) L.one = newW(knownLb(L.item, L.unit, L.unit === "each" ? null : +L.per_pack || null)); };
   const added = scanning => {
+    if (scanning) Object.assign(L, newLine({ how: "scan", last: scanning }), { upc: null, newUpc: null, prod: null, fix: false });
     if (inSheet) {
       drawIntake();
       if (scanning) draw(box, "#upcIn"); else closeSheet();
       return;
     }
+    if (scanning) L.focus = "#upcIn";
     if (!scanning) lineDraft = newLine({ how: L.how, focus: "#itm" });
     drawIntake();
   };
 
   const draw = (b, focus) => {
-    b.innerHTML = `<b class="formhead">${L.how === "scan" ? "Scan barcodes" : L.item ? esc(L.item) : "Add a line"}</b>
+    cat = catalog();
+    b.innerHTML = `<b class="formhead">${L.how === "scan" && !L.prod ? "Scan barcodes" : L.item ? esc(L.item) : "Add a line"}</b>
       <div class="seg" id="howSeg" style="margin-top:10px">${[["scan", "Scan"], ["count", "Count"], ["weigh", "Weigh"]].map(([k, t]) =>
         `<button data-v="${k}" class="${L.how === k ? "on" : ""}">${t}</button>`).join("")}</div>
-      ${L.how === "scan" ? scanPanel(L, ready()) : itemPanel(L, cat, ready(), addText())}`;
+      ${L.how === "scan" ? scanPanel(L, cat, ready(), addText()) : L.quick ? `${quickPanel(L, ready(), addText())}<button class="btn alt slim" id="editLine" style="margin-top:8px">Change details</button>`
+        : itemPanel(L, cat, ready(), addText())}`;
 
     const refresh = () => {
-      const ab = $("#addLine", b) ?? $("#saveUpc", b);
+      const ab = $("#addLine", b);
       if (!ab) return;
       ab.disabled = !ready();
-      if (ab.id === "addLine") ab.textContent = addText();
+      ab.textContent = addText();
     };
-    const add = () => {
-      if (!ready()) return;
+    const add = async () => {
+      if (!ready() || add.busy) return;
+      if (L.newUpc) {
+        add.busy = true;
+        const ok = await saveProduct();
+        add.busy = false;
+        if (!ok) return;
+      }
       const line = L.how === "weigh"
         ? { item: L.item, kind: L.kind, how: "weigh", qty: toLb(L.lot), unit: "lb", lb_per: 1 }
-        : { item: L.item, kind: L.kind, how: "count", qty: +L.qty, unit: L.unit.trim(),
+        : { item: L.item, kind: L.kind, how: L.how, qty: +L.qty, unit: L.unit.trim(),
           per_pack: L.unit === "each" ? null : +L.per_pack || null, lb_per: toLb(L.one, 4) || null };
       if (L.kind === "other") line.other_kind = L.other_kind.trim();
+      if (L.how === "scan") line.upc = L.upc;
       addLine(line);
-      added(false);
-    };
-    const scanned = async raw => {
-      const upc = String(raw).replace(/\D/g, "");
-      if (!upc) return;
-      if (!/^\d{8,14}$/.test(upc)) return toast("That barcode doesn't look right. Scan it again.");
-      const p = await product(upc);
-      if (p === undefined) return toast("Can't reach Seed. Use ＋ No barcode for now.");
-      if (!p) {
-        Object.assign(L, { newUpc: upc, item: "", kind: "", other_kind: "", one: newW(), found: "" });
-        draw(b, "#itm");
-        const hit = await lookUp(upc);
-        if (hit && L.newUpc === upc && !L.item) {
-          Object.assign(L, { item: hit.item, one: newW(hit.lb), found: hit.found });
-          draw(b);
-        }
-        return;
-      }
-      addLine({ item: p.item, kind: p.kind, other_kind: p.other_kind, how: "scan", qty: +L.qty, unit: p.unit, lb_per: Number(p.lb_per), upc });
-      L.last = `${L.qty} × ${p.found || p.item}`;
-      L.qty = 1;
-      L.focus = "#upcIn";
-      added(true);
+      added(L.how === "scan" && lineText(line));
     };
 
+    // A barcode Seed knows fills everything in and asks how many. A new one asks
+    // what it is, once.
+
+    const scanned = async upc => {
+      if (L.upc) return;
+      L.upc = upc;
+      const p = await product(upc);
+      if (p === undefined) { L.upc = null; return toast("Can't reach Seed. Use Count for now."); }
+      if (p) {
+        const per = p.per_pack ? Number(p.per_pack) : null;
+        Object.assign(L, { prod: p, item: p.item, kind: p.kind, other_kind: p.other_kind ?? "", unit: p.unit, per_pack: per ? String(per) : "",
+          qty: 1, one: newW(p.lb_per ?? knownLb(p.item, p.unit, per)) });
+        return draw(b, "#qty");
+      }
+      Object.assign(L, { newUpc: upc, item: "", kind: "", other_kind: "", unit: "pkg", per_pack: "", qty: 1, one: newW(), found: "" });
+      draw(b, "#itm");
+      const hit = await lookUp(upc);
+      if (hit && L.newUpc === upc && !L.item) {
+        Object.assign(L, { item: hit.item, one: newW(hit.lb), found: hit.found, from: hit.item });
+        draw(b);
+      }
+    };
+
+    // Remembers what a barcode is. If someone else saved it first, theirs stays.
+
+    const saveProduct = async () => {
+      const upc = L.newUpc;
+      const row = {
+        item: L.item, kind: L.kind, other_kind: L.kind === "other" ? L.other_kind.trim() : null, unit: L.unit.trim(),
+        per_pack: L.unit === "each" ? null : +L.per_pack || null, lb_per: toLb(L.one, 4) || null, found: L.found || null,
+      };
+      const btn = $("#addLine", b);
+      busy(btn, "Saving…");
+      const { error } = L.fix ? await sb.from("products").update(row).eq("upc", upc)
+        : await sb.from("products").insert({ upc, ...row, created_by: state.me.id });
+      if (error && !/duplicate|unique/i.test(error.message)) {
+        unbusy(btn, addText());
+        toast(why(error));
+        return false;
+      }
+      if (error) delete food.products[upc];
+      else food.products[upc] = { upc, ...row };
+      return true;
+    };
+    $("#editLine", b)?.addEventListener("click", () => { L.quick = false; draw(b); });
+    if ($("#upcIn", b)) bindScan(b, "upcIn", scanned);
+    $("#scanAgain", b)?.addEventListener("click", () => {
+      Object.assign(L, newLine({ how: "scan" }), { upc: null, newUpc: null, prod: null, fix: false });
+      draw(b, "#upcIn");
+    });
+    $("#fixUpc", b)?.addEventListener("click", () => {
+      Object.assign(L, { newUpc: L.upc, fix: true, found: L.prod.found ?? "", prod: null, from: L.item });
+      draw(b, "#itm");
+    });
+
     b.querySelectorAll("#howSeg button").forEach(x => x.onclick = () => {
-      Object.assign(L, { how: x.dataset.v, newUpc: null, last: "" });
+      if (L.how === "scan") camOff();
+      Object.assign(L, { how: x.dataset.v, newUpc: null, prod: null, quick: false, last: "" });
       if (L.how === "scan") L.qty = 1;
       else store.set("seed.how", L.how);
       draw(b, L.how === "scan" ? "#upcIn" : null);
@@ -861,19 +770,41 @@ function lineForm(box, L, inSheet) {
       itm.oninput = () => {
         L.item = itm.value.trim();
         if (L.how !== "scan") $(".formhead", b).textContent = L.item || "Add a line";
+        hits();
         refresh();
       };
       itm.onchange = () => {
         L.item = itm.value.trim();
         const hit = !L.newUpc && cat.get(L.item.toLowerCase());
         if (!hit) return refresh();
-        Object.assign(L, prefill(hit), { customUnit: false });
+        Object.assign(L, prefill(hit), { customUnit: false, from: hit.item });
         draw(b, L.how === "count" ? "#qty" : "#lbIn");
       };
+
+      // Learned items under the name box. Tapping one fills in everything but
+      // how many. A new barcode takes the details and stays a barcode.
+
+      const hits = () => {
+        const found = L.item === L.from ? [] : L.item || inSheet ? learnedHits(L.item) : [];
+        const box2 = $("#itmHits", b);
+        box2.innerHTML = found.map(packPill).join("");
+        box2.querySelectorAll("[data-usual]").forEach(x => x.onclick = () => {
+          const p = packOf(x);
+          const pre = pillFill(p);
+          if (L.newUpc) {
+            pre.how = "scan";
+            if (p.how === "weigh") Object.assign(pre, { unit: "pkg", per_pack: "" });
+            if (L.one.a && !p.lb_per) delete pre.one;
+          }
+          Object.assign(L, pre, { customUnit: false, from: p.item, quick: inSheet && !L.newUpc });
+          draw(b, L.how === "weigh" ? "#lbIn" : "#qty");
+        });
+      };
+      hits();
     }
     b.querySelectorAll("#catChips button").forEach(x => x.onclick = () => {
       L.kind = x.dataset.v;
-      draw(b, L.kind === "other" ? "#otherIn" : L.newUpc ? "#perIn" : L.how === "count" ? "#qty" : "#lbIn");
+      draw(b, L.kind === "other" ? "#otherIn" : L.how === "weigh" ? "#lbIn" : "#qty");
     });
     const oi = $("#otherIn", b);
     if (oi) oi.oninput = () => { L.other_kind = oi.value; refresh(); };
@@ -884,8 +815,6 @@ function lineForm(box, L, inSheet) {
       q.oninput = q.onchange = () => { L.qty = q.value; refresh(); };
       q.onkeydown = e => { if (e.key === "Enter") add(); };
     }
-    const sq = $("#scanQty", b);
-    if (sq) sq.oninput = () => (L.qty = Math.max(1, parseInt(sq.value) || 1));
     const us = $("#unitSel", b);
     if (us) us.onchange = () => {
       L.customUnit = us.value === "+";
@@ -916,33 +845,10 @@ function lineForm(box, L, inSheet) {
       pp.onchange = () => { if (!L.one.typed) { refill(); $("#perIn", b).value = L.one.a; refresh(); } };
       pp.onkeydown = e => { if (e.key === "Enter") { pp.onchange(); add(); } };
     }
-    if ($("#perIn", b)) bindWeight(b, "perIn", L.one, { input: refresh, redraw: () => draw(b, "#perIn"), enter: () => { if (!L.newUpc) add(); } });
+    if ($("#perIn", b)) bindWeight(b, "perIn", L.one, { input: refresh, redraw: () => draw(b, "#perIn"), enter: add });
     $("#addLine", b)?.addEventListener("click", add);
-    const ui = $("#upcIn", b);
-    if (ui) ui.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); scanned(ui.value); } };
-    const su = $("#saveUpc", b);
-    if (su) su.onclick = async () => {
-      if (!ready()) return;
-      const upc = L.newUpc;
-      const row = {
-        upc, item: L.item, kind: L.kind, other_kind: L.kind === "other" ? L.other_kind.trim() : null,
-        unit: "each", lb_per: toLb(L.one, 4), found: L.found || null, created_by: state.me.id,
-      };
-      busy(su, "Saving…");
-      const { error } = await sb.from("products").insert(row);
-      if (error && !/duplicate|unique/i.test(error.message)) {
-        unbusy(su, `Save and add ${L.qty}`);
-        return toast(why(error));
-      }
-
-      // Someone else saved this barcode first. Use theirs.
-
-      if (error) delete food.products[upc];
-      else food.products[upc] = row;
-      L.newUpc = null;
-      scanned(upc);
-    };
-    if (focus) $(focus, b)?.focus();
+    const f = focus && $(focus, b);
+    if (f) { f.focus(); if (focus === "#qty") f.select(); }
   };
   draw(box, L.focus);
   delete L.focus;
@@ -970,8 +876,8 @@ function itemPanel(L, cat, ok, addText) {
   const one = L.unit === "each" || !L.unit.trim() ? "one" : `one ${esc(unitWord(L.unit, 1))}`;
   return `<div class="lf-grid"><div class="lf-what">
       <label class="f" for="itm">What is it?</label>
-      <input class="t" id="itm" list="catlist" maxlength="80" placeholder="watermelon, apples, bagels…" value="${esc(L.item)}" autocomplete="off">
-      <datalist id="catlist">${[...cat.values()].map(e => `<option value="${esc(e.item)}">`).join("")}</datalist>
+      <input class="t" id="itm" maxlength="80" placeholder="watermelon, apples, bagels…" value="${esc(L.item)}" autocomplete="off">
+      <div class="chips usual" id="itmHits" style="margin-top:8px"></div>
     </div><div class="lf-kind">${kindChips(L)}</div>
     <div class="lf-how">${L.how === "weigh" ? `
       <label class="f" for="lbIn">Weight off the scale</label>
@@ -994,35 +900,34 @@ function itemPanel(L, cat, ok, addText) {
     </div></div>`;
 }
 
-// Set the count, then scan one of them. A barcode Seed hasn't logged asks what
-// it is, once. A Bluetooth or USB scanner types into the barcode box.
+// An item the app already knows. Everything's filled in but how much.
 
-function scanPanel(L, ok) {
+function quickPanel(L, ok, addText) {
+  const known = [kindText(L), L.how === "weigh" ? "" : L.per_pack ? `${L.per_pack} per ${unitWord(L.unit, 1)}` : "",
+    L.how === "weigh" ? "" : blankW(L.one) ? NOWEIGHT : `${fmt2(toLb(L.one, 4))} lb each`].filter(Boolean).join(" · ");
+  return `<p class="small muted" style="margin:8px 2px 0">${esc(known)}</p>
+    ${L.how === "weigh" ? `<label class="f" for="lbIn">Weight off the scale</label>${weightBox("lbIn", L.lot)}`
+      : `<label class="f" for="qty">How many${L.unit === "each" ? "" : ` ${esc(unitWord(L.unit, 2))}`}</label>
+      <div class="step" style="width:max-content"><button data-q="-1" aria-label="One less">−</button><input id="qty" inputmode="decimal" value="${esc(L.qty)}"><button data-q="1" aria-label="One more">＋</button></div>`}
+    <div class="lf-add"><button class="btn" id="addLine" ${ok ? "" : "disabled"}>${esc(addText)}</button></div>`;
+}
+
+// Point at a barcode, then say how many. A barcode Seed hasn't logged asks what
+// it is, once.
+
+function scanPanel(L, cat, ok, addText) {
+  const back = `<button class="btn alt slim" id="scanAgain" style="margin-top:8px">Scan a different one</button>`;
   if (L.newUpc) {
-    return `<div class="note">New barcode ${esc(L.newUpc)}. Tell the app what it is once, and it remembers it.
-        ${L.found ? `<br>Open Food Facts says <b>${esc(L.found)}</b>. Check the name and weight.` : ""}</div>
-      <div class="lf-grid"><div class="lf-what">
-        <label class="f" for="itm">What is it?</label>
-        <input class="t" id="itm" maxlength="80" placeholder="the name on the package" value="${esc(L.item)}" autocomplete="off">
-      </div><div class="lf-kind">${kindChips(L)}</div>
-      <div class="lf-how">
-        <label class="f" for="perIn">One weighs</label>
-        <div class="row">${weightBox("perIn", L.one)}
-          <span class="small muted grow">net weight on the label</span></div>
-      </div><div class="lf-add">
-        <button class="btn" id="saveUpc" ${ok ? "" : "disabled"}>Save and add ${L.qty}</button>
-      </div></div>`;
+    return `<div class="note">${L.fix ? `Fix what barcode ${esc(L.newUpc)} is.` : `New barcode ${esc(L.newUpc)}. Tell the app what it is once, and it remembers.`}
+        ${L.found ? `<br>The label says <b>${esc(L.found)}</b>. Check the name and weight.` : ""}</div>
+      ${itemPanel(L, cat, ok, addText)}${back}`;
   }
-  return `<div class="lf-grid scan-grid"><div class="lf-what">
-      <label class="f" for="scanQty">How many?</label>
-      <div class="step"><button data-q="-1" aria-label="One less">−</button><input id="scanQty" inputmode="numeric" value="${esc(L.qty)}"><button data-q="1" aria-label="One more">＋</button></div>
-      <p class="small muted" style="margin:6px 2px 0">Set the count, then scan one of them.</p>
-    </div><div class="lf-how">
-      <label class="f" for="upcIn">Barcode</label>
-      <input class="t" id="upcIn" inputmode="numeric" placeholder="scan, or type the numbers and press Enter" autocomplete="off">
-      <p class="small muted" style="margin:6px 2px 0">A Bluetooth or USB scanner types here.</p>
-    </div></div>
-    ${L.last ? `<p class="small" style="margin:10px 2px 0">Added <b>${esc(L.last)}</b></p>` : ""}`;
+  if (L.prod) {
+    return `${quickPanel(L, ok, addText)}
+      <div class="btns" style="margin-top:8px"><button class="btn alt slim" id="scanAgain">Scan a different one</button>
+        <button class="btn alt slim" id="fixUpc">Not right? Fix it</button></div>`;
+  }
+  return `${L.last ? `<div class="note">Added <b>${esc(L.last)}</b>. Scan the next one.</div>` : `<div style="height:12px"></div>`}${scanBox("upcIn")}`;
 }
 
 // A barcode Seed has logged before. null = new to Seed, undefined = no signal.
